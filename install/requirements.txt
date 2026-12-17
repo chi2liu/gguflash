@@ -1,0 +1,6 @@
+# Only needed for downloads and draft export; running a local GGUF with an exported draft needs nothing beyond the Python standard library.
+huggingface_hub>=0.24
+safetensors>=0.4
+torch>=2.2
+numpy>=1.24
+Pillow>=9.1          # image input in the HTTP server (--mmproj)

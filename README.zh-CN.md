@@ -1,0 +1,204 @@
+# GGUFlash
+
+[English](README.md) | 简体中文
+
+![GGUFlash](docs/assets/banner.svg)
+
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](#环境要求)
+[![Platform: Linux / NVIDIA](https://img.shields.io/badge/platform-Linux%20%7C%20NVIDIA-76b900.svg)](#环境要求)
+[![CUDA: sm_80+](https://img.shields.io/badge/CUDA-sm__80%2B-76b900.svg)](#环境要求)
+[![Paper: COLING 2027 demo](https://img.shields.io/badge/paper-COLING%202027%20demo-blueviolet.svg)](#引用)
+
+**GGUFlash 是面向 NVIDIA GPU 的量化 GGUF 模型推理引擎，又快又无损。** 它直接读取与 `llama.cpp` 相同的 GGUF 文件、无需转换，并用输出
+**与普通解码逐字节一致** 的投机解码突破单流解码的显存带宽瓶颈：在单张 H100 上比 `llama.cpp` 普通解码最快 **6.2 倍**。
+
+GGUFlash 直接读取 Qwen3-8B、Qwen3.8-27B 和 Qwen3.6-35B-A3B 的 GGUF 文件，配合 DFlash / DFlash 2 块扩散草稿模型，并提供
+OpenAI 兼容服务端，支持前缀缓存、图片输入与并发请求。投机解码只改变速度，不改变任何别的东西。
+
+## 亮点
+
+- 🔥 **比 `llama.cpp` 最快快 6.2 倍，输出完全不变。** 相对 `llama.cpp` 使用同一份 DFlash / DFlash 2 草稿模型快 **1.29–1.88 倍**，
+  相对其普通解码快 **3.0–6.2 倍**。仅普通解码在 H100 上也已比 `llama.cpp` 快 1.26–1.44 倍。
+- 🎯 **投机解码逐字节一致，且每一次运行都做了校验。** 在 2,160 次基准运行中，2,160 次的投机解码输出与普通解码完全相同——包括贪心与采样，
+  以及长达 30K token 的提示。没有质量折衷，也没有近似。
+- ⚡ **预填充同样快 2.0–3.8 倍**（对比完全相同的 token 序列；Qwen3.6-35B-A3B：18–26K 对 5.1–7.9K tok/s；Qwen3.8-27B：6.2–6.7K 对 2.0–2.7K）。
+- 🧩 **专为难以加速的模型而做。** Gated DeltaNet 混合模型与 MoE：状态磁带（tape）把循环层回滚到最后一个被接受的 token，
+  因此被拒绝的草稿既不需要撤销、也不需要重算。
+- 📦 **直接使用你已有的 GGUF 文件。** 支持 Q4_K、Q5_K、Q6_K、Q8_0、IQ4_XS 和 IQ4_NL，包括混合精度的 `UD-Q4_K_M` 文件，无需任何转换。
+- 🚀 **一条命令，无需编译。** `pip install gguflash` —— wheel 内已含预编译的 CUDA 引擎，cuBLAS 来自 NVIDIA 官方 wheel。
+- 🖥️ **是服务端，不只是内核。** OpenAI 兼容 API、前缀缓存、图片输入、并发投机 lane、分页与 int8 KV 缓存。
+- 💻 **跑在你手头已有的 GPU 上。** H100、H200、A100、A10、L4、L40S、RTX 30/40/50 系列以及 RTX PRO 6000，覆盖所有 `sm_80+` 的 NVIDIA GPU。
+
+## 性能
+
+解码速度（token/s），**H100 发布基准**：MT-Bench / HumanEval / GSM8K 各取前 80 条提示，每条跑 3 次，生成 256 个新 token，贪心解码。
+基线为 `llama.cpp`（commit f5100a8，`-fa on -ngl 99`）及其自带的 DFlash / DFlash 2 投机解码，使用相同的草稿权重。
+
+| 模型 | 数据集 | llama.cpp | llama.cpp + DFlash(2) | GGUFlash 普通 | GGUFlash 投机 | 相对 llama.cpp + DFlash(2) |
+|---|---|---:|---:|---:|---:|---:|
+| Qwen3-8B | MT-Bench | 238.0 | 429 | 343.1 | **805** | 1.88× |
+| | HumanEval | 238.5 | 802 | 337.2 | **1481** | 1.85× |
+| | GSM8K | 239.4 | 640 | 342.1 | **977** | 1.53× |
+| Qwen3.8-27B | MT-Bench | 87.9 | 230 | 110.9 | **312** | 1.36× |
+| | HumanEval | 87.8 | 250 | 110.4 | **349** | 1.40× |
+| | GSM8K | 86.2 | 296 | 110.9 | **383** | 1.29× |
+| Qwen3.6-35B-A3B | MT-Bench | 242.9 | 434 | 331.8 | **718** | 1.65× |
+| | HumanEval | 242.7 | 487 | 332.2 | **814** | 1.67× |
+| | GSM8K | 242.4 | 506 | 331.2 | **869** | 1.72× |
+
+预填充（H100，单条提示，取 3 次最好成绩；两个引擎读取完全相同的 token 序列）：
+
+| 模型 | 945 | 2,699 | 5,999 | 10,999 | 29,999 |
+|---|---:|---:|---:|---:|---:|
+| Qwen3-8B | 26.3 | 23.9 | 21.1 | 17.7 | — |
+| Qwen3.8-27B | 6.66 | 6.60 | 6.56 | 6.20 | 5.07 |
+| Qwen3.6-35B-A3B | 18.2 | 26.2 | 25.9 | 25.5 | — |
+
+单位为千 token/s。另外也在 A100 和 RTX PRO 6000 上做了测量，输出同样逐字节一致：在 A100 上，投机模式下 GGUFlash 分别比
+`llama.cpp` + DFlash(2) 快 1.63–2.04 倍（8B）、1.26–1.34 倍（27B）、1.81–1.86 倍（35B-A3B）；在 RTX PRO 6000 上为
+1.25–1.57 倍、1.00–1.07 倍和 1.33–1.34 倍。置信区间、取值范围与完整测量协议见 [docs/performance.md](docs/performance.md)。
+
+## 快速开始
+
+```bash
+pip install gguflash
+gguflash serve --model unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M
+```
+
+首次运行会把 GGUF 下载到 Hugging Face 缓存，同时下载配套的 DFlash 2 草稿模型，并一次性转换到 `~/.cache/gguflash`，然后在
+`http://127.0.0.1:8000` 提供服务。之后再启动会直接复用这两份文件，整个过程无需编译。
+
+看到 `listening on http://127.0.0.1:8000` 后，在另一个终端里提问：
+
+```bash
+curl http://127.0.0.1:8000/v1/chat/completions -H 'Content-Type: application/json' \
+  -d '{"model": "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M",
+       "messages": [{"role": "user", "content": "Explain speculative decoding in one sentence."}]}'
+```
+
+任何兼容 OpenAI 的聊天界面或 SDK 都可以连接 `http://127.0.0.1:8000/v1`。在服务端终端按 Ctrl+C 即可停止。
+
+### 环境要求
+
+Linux x86_64，glibc 2.28 及以上（Ubuntu 20.04+、Debian 10+、RHEL / Rocky / Alma 8+）；Python 3.9+；计算能力 8.0 及以上的 NVIDIA GPU（A100、A10、RTX 30/40/50 系列、
+L4、L40S、H100、H200、RTX PRO 6000）；驱动版本 ≥ 525。Blackwell GPU（驱动 ≥ 580）请安装 `pip install "gguflash[cu13]"` 以使用原生
+sm_120 版本。`gguflash check` 会列出 GPU、驱动、选中的引擎版本以及 cuBLAS 的位置。
+
+## 模型
+
+GGUFlash 会自动为下列模型选择匹配的 DFlash 草稿模型。
+
+| 模型 | GGUF | DFlash 草稿 | 视觉投影器 |
+| --- | --- | --- | --- |
+| Qwen3-8B | [`unsloth/Qwen3-8B-GGUF:Q4_K_M`](https://huggingface.co/unsloth/Qwen3-8B-GGUF/tree/main) | [`z-lab/Qwen3-8B-DFlash-b16`](https://huggingface.co/z-lab/Qwen3-8B-DFlash-b16/tree/main) | 无（纯文本） |
+| Qwen3.8-27B | [`unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M`](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/tree/main) | [`incoai/Qwen3.8-27B-DFlash2`](https://huggingface.co/incoai/Qwen3.8-27B-DFlash2/tree/main) | [`mmproj-F16.gguf`](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/tree/main) |
+| Qwen3.6-35B-A3B | [`unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_M`](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/tree/main) | [`incoai/Qwen3.6-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen3.6-35B-A3B-DFlash2/tree/main) | [`mmproj-F16.gguf`](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/tree/main) |
+
+用 `--model OWNER/REPO:VARIANT` 选择 GGUF 变体。模型家族是从 GGUF 文件头读出的，因此这些模型的其他量化版本同样可用
+（见 [docs/models.md](docs/models.md)）。如需图片输入请加 `--mmproj`，并安装 `pip install "gguflash[vision]"`：
+
+```bash
+gguflash serve --model unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M --mmproj unsloth/Qwen3.8-27B-GGUF:mmproj-F16
+```
+
+要离线使用本地文件，把 GGUFlash 指向一个 GGUF 文件和已导出的草稿模型即可：
+
+```bash
+python3 -m gguflash.install.export_draft --kind dflash2 /models/Qwen3.8-27B-DFlash2 /models/drafts/qwen3.8-27b   # 只需一次；8B 草稿用 kind dflash
+gguflash serve --model /models/Qwen3.8-27B-UD-Q4_K_M.gguf --draft /models/drafts/qwen3.8-27b \
+  --mmproj /models/mmproj-F16.gguf
+```
+
+本地路径完全不会访问网络。草稿模型均从原作者仓库下载，本仓库不重新分发。
+
+## 使用 API
+
+支持 OpenAI Chat Completions 与 Completions，含流式输出、工具调用（增量式、`tool_choice`）、`reasoning_content`、停止串、随机种子、
+带缓存 token 的用量统计，以及 `image_url` 图片输入（需 `--mmproj`）：
+
+```bash
+curl http://127.0.0.1:8000/v1/chat/completions -H 'Content-Type: application/json' \
+  -d '{"model": "qwen", "stream": true,
+       "messages": [{"role": "user", "content": "Write a haiku about GPUs."}]}'
+```
+
+```python
+from openai import OpenAI
+client = OpenAI(base_url="http://127.0.0.1:8000/v1", api_key="unused")
+print(client.chat.completions.create(model="qwen", messages=[{"role": "user", "content": "Hello"}]).choices[0].message.content)
+```
+
+接口：`GET /health`、`GET /v1/models`、`POST /v1/chat/completions`、`POST /v1/completions`。字段说明见 [docs/api.md](docs/api.md)。
+
+## 配置
+
+`gguflash serve` 的主要选项（完整列表见 [docs/server.md](docs/server.md)；引擎参数与 `GGUFLASH_*` 开关见 [docs/flags.md](docs/flags.md)）：
+
+| 选项 | 默认值 | 说明 |
+|---|---|---|
+| `--model` | 必填 | GGUF 文件，或 `OWNER/REPO:VARIANT` 自动下载 |
+| `--draft` | `auto` | 已导出的草稿前缀，或 `auto` 自动获取并导出匹配的草稿 |
+| `--host`、`--port` | `127.0.0.1`、`8000` | 监听地址（请保持本机访问，或置于认证代理之后） |
+| `--ctx` | `auto` | 上下文长度；`auto` 按空闲显存规划（上限 `--max-ctx`，32768） |
+| `--cache-mb` | `6144` | 前缀缓存：多轮对话不必重新预填充 |
+| `--gpu` | `0` | 每个 GPU 一个进程；可在负载均衡后端横向扩展 |
+| `--lanes` | `0` | 并发请求一起解码并各自投机（`auto`：按模型上限） |
+| `--mmproj` | 关 | 图片输入（27B、35B-A3B） |
+| `--engine-arg` | | 透传引擎参数，例如 `--engine-arg=--kv --engine-arg=q8`（int8 KV）、`--engine-arg=--kv-paged` |
+
+其他命令：`gguflash run --model ... --prompt TEXT`（单条提示，普通与投机并排跑并做一致性校验）、`gguflash bench`（吞吐测试）、
+`gguflash check`（环境报告，或配合 `--ids` / `--check` 做教师强制对比）。
+
+## 设计
+
+权重在加载时就被重排成 int8 张量核指令的寄存器布局；激活值由产生它的内核直接量化；所有归约都采用只与 K 有关的固定顺序，
+因此同一行的结果与它旁边有多少行无关——单独解码时和作为 64 行验证中的一行时结果完全一致。草稿模型提出一整块 token，目标模型一次验证整块，
+而循环层（Gated DeltaNet）会为每行保存状态磁带，并以相同的融合算术折回（fold）到已提交状态。这正是投机解码只改变速度的原因。
+具体实现见 [docs/internals.md](docs/internals.md)。
+
+## 新闻
+
+- **2026-12** —— GGUFlash 0.1.1：`gguflash bench` / `gguflash check` 会原样把 `--mode` 等引擎参数传给引擎。
+- **2026-12** —— GGUFlash 0.1.0 发布：三个模型家族、DFlash / DFlash 2 投机解码、分页与 int8 KV 缓存、图片输入，以及 OpenAI 兼容服务端。
+  版本说明：[docs/release-notes/0.1.0.md](docs/release-notes/0.1.0.md)。
+
+## 引用
+
+如果 GGUFlash 对你的研究有帮助，请引用这篇系统演示论文：
+
+```bibtex
+@inproceedings{gguflash2027,
+  title     = {{GGUFlash}: Lossless Speculative Decoding for Quantized {GGUF} Models on {CUDA}},
+  author    = {{The GGUFlash authors}},
+  booktitle = {Proceedings of the 32nd International Conference on Computational Linguistics (COLING 2027), System Demonstrations},
+  year      = {2027},
+  url       = {https://github.com/chi2liu/gguflash}
+}
+```
+
+## 参考
+
+GGUFlash 建立在公开发布的工作之上——包括它使用的草稿权重，以及它所沿袭的设计：
+
+- **Splash** —— 本项目的设计来源，Apple 芯片上的本地推理引擎。 <https://github.com/incoai/splash>
+- **DFlash**（Qwen3-8B 草稿）—— <https://github.com/z-lab/dflash> · [`z-lab/Qwen3-8B-DFlash-b16`](https://huggingface.co/z-lab/Qwen3-8B-DFlash-b16)
+- **DFlash 2**（Qwen3.8-27B 与 Qwen3.6-35B-A3B 草稿）—— [`incoai/Qwen3.8-27B-DFlash2`](https://huggingface.co/incoai/Qwen3.8-27B-DFlash2) · [`incoai/Qwen3.6-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen3.6-35B-A3B-DFlash2)
+- **模型** —— [Qwen3-8B](https://huggingface.co/unsloth/Qwen3-8B-GGUF) · [Qwen3.8-27B](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) · [Qwen3.6-35B-A3B](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF)
+- **基线** —— `llama.cpp`（commit f5100a8），MIT：<https://github.com/ggml-org/llama.cpp>
+
+## 参与贡献
+
+欢迎贡献。[CONTRIBUTING.md](CONTRIBUTING.md) 介绍了构建方式、回归测试门禁，以及一个 pull request 应包含哪些内容。安全问题请见
+[SECURITY.md](SECURITY.md)。
+
+- [文档](docs/README.md)：模型、服务端、API、引擎参数、内部实现、验证与性能。
+- [从源码构建与打包](docs/package.md)：`make`、发布 wheel、部署。
+- 问题反馈：`https://github.com/chi2liu/gguflash/issues`
+
+## 许可证
+
+Apache License 2.0 —— 见 [LICENSE](LICENSE)。Copyright 2026 The GGUFlash authors.
+
+GGUFlash 使用了 `llama.cpp`（MIT）的 ggml 查找表和 GGUF 布局，其 wheel 内附带一个仅用 CPU 的 `llama.cpp` `llama-server` 作为分词器。
+模型权重与草稿权重均从原作者仓库下载，遵循各自的许可证。详见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)。

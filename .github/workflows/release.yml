@@ -1,0 +1,92 @@
+# Build and verify a release wheel when a version tag is pushed, and attach it to a DRAFT GitHub release.
+# Nothing is published here: publishing to PyPI is the separate, manually started publish.yml.
+#
+#   git tag v0.1.2 && git push origin v0.1.2
+#
+# The tag must equal __version__ in install/launcher.py. "Run workflow" (workflow_dispatch) builds and checks without a release.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Free disk space for the two CUDA builder images
+        run: |
+          # each builder image is about 25 GB unpacked; build_wheel.sh --prune-images holds only one at a time
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /usr/share/swift \
+                      /usr/local/share/boost /opt/hostedtoolcache/CodeQL /opt/hostedtoolcache/go /opt/hostedtoolcache/PyPy
+          docker image prune --all --force >/dev/null
+          df -h /
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+
+      - name: Check that the tag matches the package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          v=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' install/launcher.py)
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "::error::tag $GITHUB_REF_NAME does not match __version__ $v"; exit 1; }
+          test -f "docs/release-notes/$v.md" || { echo "::error::docs/release-notes/$v.md is missing"; exit 1; }
+
+      - name: Build the wheel in the pinned manylinux_2_28 CUDA images
+        run: bash dev/release/build_wheel.sh --out dist --prune-images
+
+      - name: Release gate (name, size, contents, metadata, leaks)
+        env:
+          FORBIDDEN: ${{ secrets.GGUFLASH_FORBIDDEN_STRINGS }}
+        run: |
+          printf '%s\n' "$FORBIDDEN" > "$RUNNER_TEMP/forbidden.txt"
+          GGUFLASH_FORBIDDEN_FILE="$RUNNER_TEMP/forbidden.txt" python3 dev/release/check_wheel.py dist/*.whl \
+            ${{ startsWith(github.ref, 'refs/tags/v') && '--tag "$GITHUB_REF_NAME"' || '' }}
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0   # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: twine check
+        run: |
+          python -m pip install -q twine==7.0.0
+          python -m twine check --strict dist/*.whl
+
+      - name: Smoke test (fresh venv, no GPU on this runner)
+        run: bash dev/release/smoke_test.sh dist/*.whl python
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with:
+          name: wheel
+          path: dist/*.whl
+          if-no-files-found: error
+
+  draft-release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        with:
+          name: wheel
+          path: dist
+      - name: Create the draft release with the wheel and its checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          (cd dist && sha256sum *.whl > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" dist/*.whl dist/SHA256SUMS --draft \
+            --title "GGUFlash $v" --notes-file "docs/release-notes/$v.md"
+          echo "Draft release created. Review it, then run the 'publish' workflow with tag $GITHUB_REF_NAME." >> "$GITHUB_STEP_SUMMARY"

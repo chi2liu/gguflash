@@ -1,0 +1,5 @@
+# Development tools (the launcher and server themselves use only the standard library).
+ruff>=0.5
+# The banner generator renders the PNG with Pillow + numpy; the SVG needs only the standard library.
+Pillow>=10
+numpy>=1.21

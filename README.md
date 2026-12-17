@@ -1,0 +1,206 @@
+# GGUFlash
+
+English | [简体中文](README.zh-CN.md)
+
+![GGUFlash](docs/assets/banner.svg)
+
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](#requirements)
+[![Platform: Linux / NVIDIA](https://img.shields.io/badge/platform-Linux%20%7C%20NVIDIA-76b900.svg)](#requirements)
+[![CUDA: sm_80+](https://img.shields.io/badge/CUDA-sm__80%2B-76b900.svg)](#requirements)
+[![Paper: COLING 2027 demo](https://img.shields.io/badge/paper-COLING%202027%20demo-blueviolet.svg)](#citation)
+
+**GGUFlash is a fast, lossless inference engine for quantized GGUF models on NVIDIA GPUs.** It reads the same GGUF files as `llama.cpp` — no conversion —
+and breaks the memory-bandwidth limit of single-stream decoding with speculative decoding whose output is **byte-identical** to plain decoding: up to
+**6.2× faster than `llama.cpp` plain** on one H100.
+
+GGUFlash runs Qwen3-8B, Qwen3.8-27B and Qwen3.6-35B-A3B straight from their GGUF files with a DFlash / DFlash 2 block-diffusion draft, behind an
+OpenAI-compatible server with prefix caching, image input and concurrent requests. Speed is the only thing speculation changes.
+
+## Highlights
+
+- 🔥 **Up to 6.2× faster than `llama.cpp`, output unchanged.** 1.29–1.88× faster than `llama.cpp` running the same DFlash / DFlash 2 draft checkpoints,
+  and 3.0–6.2× faster than its plain decoding. Plain decoding alone is already 1.26–1.44× `llama.cpp` on an H100.
+- 🎯 **Byte-identical speculation, checked on every run.** In 2,160 of 2,160 benchmark runs, speculative decoding produced exactly the tokens of plain
+  decoding — greedy and sampled, on prompts up to 30K tokens. No quality trade-off, no approximation.
+- ⚡ **Prefill is 2.0–3.8× faster** on identical token sequences (Qwen3.6-35B-A3B: 18–26K vs 5.1–7.9K tok/s; Qwen3.8-27B: 6.2–6.7K vs 2.0–2.7K).
+- 🧩 **Built for the models that are hard to accelerate.** Gated-DeltaNet hybrids and mixture-of-experts: a state tape rolls recurrent layers back to the
+  last accepted token, so a rejected draft costs nothing to undo and nothing to recompute.
+- 📦 **Your existing GGUF files.** Q4_K, Q5_K, Q6_K, Q8_0, IQ4_XS and IQ4_NL, including the mixed-precision `UD-Q4_K_M` files. Nothing to convert.
+- 🚀 **One command, no compiler.** `pip install gguflash` — the wheel carries prebuilt CUDA engines and pulls cuBLAS from NVIDIA's own wheel.
+- 🖥️ **A production server, not just a kernel.** OpenAI-compatible API, prefix cache, image input, concurrent speculative lanes, paged and int8 KV cache.
+- 💻 **Runs on the GPUs you already have.** H100, H200, A100, A10, L4, L40S, RTX 30/40/50 series and RTX PRO 6000 — every `sm_80+` NVIDIA GPU.
+
+## Performance
+
+Decode speed in tokens/s, **H100, release benchmark**: 80 MT-Bench / HumanEval / GSM8K prompts per dataset, each run three times, 256 new tokens, greedy.
+Baseline `llama.cpp` (commit f5100a8, `-fa on -ngl 99`) with its own DFlash / DFlash 2 speculation using the same draft checkpoints.
+
+| Model | Dataset | llama.cpp | llama.cpp + DFlash(2) | GGUFlash plain | GGUFlash speculative | vs llama.cpp + DFlash(2) |
+|---|---|---:|---:|---:|---:|---:|
+| Qwen3-8B | MT-Bench | 238.0 | 429 | 343.1 | **805** | 1.88× |
+| | HumanEval | 238.5 | 802 | 337.2 | **1481** | 1.85× |
+| | GSM8K | 239.4 | 640 | 342.1 | **977** | 1.53× |
+| Qwen3.8-27B | MT-Bench | 87.9 | 230 | 110.9 | **312** | 1.36× |
+| | HumanEval | 87.8 | 250 | 110.4 | **349** | 1.40× |
+| | GSM8K | 86.2 | 296 | 110.9 | **383** | 1.29× |
+| Qwen3.6-35B-A3B | MT-Bench | 242.9 | 434 | 331.8 | **718** | 1.65× |
+| | HumanEval | 242.7 | 487 | 332.2 | **814** | 1.67× |
+| | GSM8K | 242.4 | 506 | 331.2 | **869** | 1.72× |
+
+Prefill, H100, one prompt, best of 3. Both engines read the same token sequences:
+
+| Model | 945 | 2,699 | 5,999 | 10,999 | 29,999 |
+|---|---:|---:|---:|---:|---:|
+| Qwen3-8B | 26.3 | 23.9 | 21.1 | 17.7 | — |
+| Qwen3.8-27B | 6.66 | 6.60 | 6.56 | 6.20 | 5.07 |
+| Qwen3.6-35B-A3B | 18.2 | 26.2 | 25.9 | 25.5 | — |
+
+thousand tokens/s. Also measured on an A100 and an RTX PRO 6000, with byte-identical outputs there too: speculative GGUFlash is 1.63–2.04× (8B),
+1.26–1.34× (27B) and 1.81–1.86× (35B-A3B) faster than `llama.cpp` + DFlash(2) on the A100, and 1.25–1.57×, 1.00–1.07× and 1.33–1.34× on the RTX PRO 6000.
+Confidence intervals, ranges and the full protocol: [docs/performance.md](docs/performance.md).
+
+## Quick start
+
+```bash
+pip install gguflash
+gguflash serve --model unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M
+```
+
+The first run downloads the GGUF into the Hugging Face cache and the matching DFlash 2 draft, converts the draft once into `~/.cache/gguflash`, and serves
+on `http://127.0.0.1:8000`. Later starts reuse both. Nothing is compiled.
+
+Once it prints `listening on http://127.0.0.1:8000`, ask it something from another terminal:
+
+```bash
+curl http://127.0.0.1:8000/v1/chat/completions -H 'Content-Type: application/json' \
+  -d '{"model": "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M",
+       "messages": [{"role": "user", "content": "Explain speculative decoding in one sentence."}]}'
+```
+
+Point any OpenAI-compatible chat UI or SDK at `http://127.0.0.1:8000/v1`. Press Ctrl+C to stop the server.
+
+### Requirements
+
+Linux x86_64 with glibc 2.28 or newer (Ubuntu 20.04+, Debian 10+, RHEL / Rocky / Alma 8+), Python 3.9+, an NVIDIA GPU with compute capability 8.0 or newer (A100, A10, RTX 30/40/50
+series, L4, L40S, H100, H200, RTX PRO 6000) and a driver ≥ 525. On Blackwell GPUs (driver ≥ 580) install `pip install "gguflash[cu13]"` for the native
+sm_120 build. `gguflash check` prints the GPU, the driver, the engine build it picked and where cuBLAS was found.
+
+## Models
+
+GGUFlash picks the matching DFlash draft for each model below automatically.
+
+| Model | GGUF | DFlash draft | Vision projector |
+| --- | --- | --- | --- |
+| Qwen3-8B | [`unsloth/Qwen3-8B-GGUF:Q4_K_M`](https://huggingface.co/unsloth/Qwen3-8B-GGUF/tree/main) | [`z-lab/Qwen3-8B-DFlash-b16`](https://huggingface.co/z-lab/Qwen3-8B-DFlash-b16/tree/main) | none (text only) |
+| Qwen3.8-27B | [`unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M`](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/tree/main) | [`incoai/Qwen3.8-27B-DFlash2`](https://huggingface.co/incoai/Qwen3.8-27B-DFlash2/tree/main) | [`mmproj-F16.gguf`](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/tree/main) |
+| Qwen3.6-35B-A3B | [`unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_M`](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/tree/main) | [`incoai/Qwen3.6-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen3.6-35B-A3B-DFlash2/tree/main) | [`mmproj-F16.gguf`](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/tree/main) |
+
+Use `--model OWNER/REPO:VARIANT` to select a GGUF variant. The family is read from the GGUF header, so other quantisations of these models work too
+(see [docs/models.md](docs/models.md)). For image input add `--mmproj`, which needs `pip install "gguflash[vision]"`:
+
+```bash
+gguflash serve --model unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M --mmproj unsloth/Qwen3.8-27B-GGUF:mmproj-F16
+```
+
+To serve local files offline, point GGUFlash at a GGUF file and an exported draft:
+
+```bash
+python3 -m gguflash.install.export_draft --kind dflash2 /models/Qwen3.8-27B-DFlash2 /models/drafts/qwen3.8-27b   # once; kind dflash for the 8B draft
+gguflash serve --model /models/Qwen3.8-27B-UD-Q4_K_M.gguf --draft /models/drafts/qwen3.8-27b \
+  --mmproj /models/mmproj-F16.gguf
+```
+
+Local paths never touch the network. Drafts are downloaded from their authors' repositories and are never redistributed here.
+
+## Use the API
+
+OpenAI Chat Completions and Completions with streaming, tool calls (incremental, `tool_choice`), `reasoning_content`, stop strings, seeds, usage with
+cached tokens, and `image_url` parts (with `--mmproj`):
+
+```bash
+curl http://127.0.0.1:8000/v1/chat/completions -H 'Content-Type: application/json' \
+  -d '{"model": "qwen", "stream": true,
+       "messages": [{"role": "user", "content": "Write a haiku about GPUs."}]}'
+```
+
+```python
+from openai import OpenAI
+client = OpenAI(base_url="http://127.0.0.1:8000/v1", api_key="unused")
+print(client.chat.completions.create(model="qwen", messages=[{"role": "user", "content": "Hello"}]).choices[0].message.content)
+```
+
+Endpoints: `GET /health`, `GET /v1/models`, `POST /v1/chat/completions`, `POST /v1/completions`. Field reference: [docs/api.md](docs/api.md).
+
+## Settings
+
+The main `gguflash serve` options (all of them: [docs/server.md](docs/server.md); engine flags and `GGUFLASH_*` switches: [docs/flags.md](docs/flags.md)):
+
+| Option | Default | |
+|---|---|---|
+| `--model` | required | GGUF file, or `OWNER/REPO:VARIANT` to download |
+| `--draft` | `auto` | exported draft prefix, or `auto` to fetch and export the matching one |
+| `--host`, `--port` | `127.0.0.1`, `8000` | listen address (keep it local or behind an authenticating proxy) |
+| `--ctx` | `auto` | context tokens; `auto` plans from free GPU memory (up to `--max-ctx`, 32768) |
+| `--cache-mb` | `6144` | prefix cache: multi-turn chats do not re-prefill |
+| `--gpu` | `0` | one process per GPU; scale out behind a load balancer |
+| `--lanes` | `0` | concurrent requests decoded together with speculation (`auto`: per-model cap) |
+| `--mmproj` | off | image input (27B, 35B-A3B) |
+| `--engine-arg` | | engine flag passed through, e.g. `--engine-arg=--kv --engine-arg=q8` (int8 KV), `--engine-arg=--kv-paged` |
+
+Other commands: `gguflash run --model ... --prompt TEXT` (one prompt, plain and speculative side by side with an equality check), `gguflash bench`
+(throughput), `gguflash check` (environment report, or a teacher-forced comparison with `--ids` / `--check`).
+
+## Design
+
+Weights are repacked at load into the register layout of the int8 tensor-core instructions, activations are quantised by the kernel that produces them, and
+every reduction has a fixed order that does not depend on batch size, so a row's result is the same whether it decodes alone or as one of sixty-four
+verified rows. A draft proposes a block of tokens, the target verifies the whole block in one pass, and the recurrent (Gated-DeltaNet) layers keep a tape of
+per-row states that is folded into the committed state with the same fused arithmetic. That is why speculation changes speed and nothing else.
+[docs/internals.md](docs/internals.md) explains the pieces.
+
+## News
+
+- **2026-12** — GGUFlash 0.1.1: `gguflash bench` / `gguflash check` pass engine flags such as `--mode` through unchanged.
+- **2026-12** — GGUFlash 0.1.0: three model families, DFlash / DFlash 2 speculation, paged and int8 KV cache, vision input, and an OpenAI-compatible
+  server. Release notes: [docs/release-notes/0.1.0.md](docs/release-notes/0.1.0.md).
+
+## Citation
+
+If GGUFlash helps your research, please cite the system demonstration paper:
+
+```bibtex
+@inproceedings{gguflash2027,
+  title     = {{GGUFlash}: Lossless Speculative Decoding for Quantized {GGUF} Models on {CUDA}},
+  author    = {{The GGUFlash authors}},
+  booktitle = {Proceedings of the 32nd International Conference on Computational Linguistics (COLING 2027), System Demonstrations},
+  year      = {2027},
+  url       = {https://github.com/chi2liu/gguflash}
+}
+```
+
+## References
+
+GGUFlash builds on publicly released work — the draft checkpoints it uses, and the design it follows:
+
+- **Splash** — the local Apple-silicon engine whose design GGUFlash follows on CUDA. <https://github.com/incoai/splash>
+- **DFlash** (Qwen3-8B draft) — <https://github.com/z-lab/dflash> · [`z-lab/Qwen3-8B-DFlash-b16`](https://huggingface.co/z-lab/Qwen3-8B-DFlash-b16)
+- **DFlash 2** (Qwen3.8-27B and Qwen3.6-35B-A3B drafts) — [`incoai/Qwen3.8-27B-DFlash2`](https://huggingface.co/incoai/Qwen3.8-27B-DFlash2) · [`incoai/Qwen3.6-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen3.6-35B-A3B-DFlash2)
+- **Models** — [Qwen3-8B](https://huggingface.co/unsloth/Qwen3-8B-GGUF) · [Qwen3.8-27B](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) · [Qwen3.6-35B-A3B](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF)
+- **Baseline** — `llama.cpp` (commit f5100a8), MIT: <https://github.com/ggml-org/llama.cpp>
+
+## Contributing
+
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers the build, the regression gates and what a pull request should carry. For security
+reports, see [SECURITY.md](SECURITY.md).
+
+- [Documentation](docs/README.md): models, server, API, engine flags, internals, validation, performance.
+- [Building from source and packaging](docs/package.md): `make`, the release wheel, deployment.
+- Issues: `https://github.com/chi2liu/gguflash/issues`
+
+## License
+
+Apache License 2.0 — see [LICENSE](LICENSE). Copyright 2026 The GGUFlash authors.
+
+GGUFlash uses ggml lookup tables and GGUF layouts from `llama.cpp` (MIT), and its wheel ships a CPU-only `llama.cpp` `llama-server` as the tokenizer. Model
+and draft weights are downloaded from their authors' repositories and keep their own licenses. See [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).

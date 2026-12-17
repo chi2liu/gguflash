@@ -1,0 +1,65 @@
+GGUFlash contains or depends on the third-party material below, which keeps its own license.
+
+llama.cpp / ggml (https://github.com/ggml-org/llama.cpp)
+
+The lookup tables in runtime/cuda/kernels/common/ggml_tables.inc are ggml's
+iq3s_grid and kvalues_iq4nl (ggml/src/ggml-common.h). The reference quantizers in
+runtime/engine/hf/ggml_quant_ref.inc (quantize_row_q8_0_ref, quantize_row_q4_K_ref,
+quantize_row_q6_K_ref with make_qkx2_quants / make_qx_quants) are copied from
+ggml/src/ggml-quants.c and adapted to plain C++. The GGUF block layouts
+that the dequantisation and repacking code decodes (Q4_K, Q5_K, Q6_K, Q8_0,
+IQ4_NL, IQ3_S and the other formats listed in docs/models.md) are those defined
+by ggml. The tools under dev/ use a llama.cpp `llama-server` as an external
+program (reference tokens, tokenizer / chat-template sidecar). The pip wheel
+bundles a CPU-only, unmodified build of llama.cpp's `llama-server` (commit
+f5100a8) as gguflash/bin/llama-server, the tokenizer / chat-template sidecar
+of the server. It is covered by the MIT license below and includes code from
+the libraries vendored by llama.cpp: cpp-httplib (MIT, Copyright (c) 2017
+yhirose), nlohmann/json (MIT, Copyright (c) 2013-2025 Niels Lohmann),
+miniaudio and the sheredom / wuffs headers (public domain or MIT-0 / Apache-2.0
+alternatives, see the llama.cpp source tree's vendor/ directory).
+
+The wheel also contains libgomp (GCC runtime library, GPL-3.0 with the GCC
+Runtime Library Exception), grafted by auditwheel. cuBLAS is not bundled; it is
+installed from NVIDIA's nvidia-cublas-cu12 / nvidia-cublas wheels under NVIDIA's
+license.
+
+MIT License
+
+Copyright (c) 2023-2026 The ggml authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+DFlash draft checkpoints (not distributed here)
+
+GGUFlash reads draft checkpoints published by their authors and converts them
+at install time (install/export_draft.py). The weights are NOT part of this
+repository and are not redistributed; they are downloaded from their upstream
+repositories, whose license and model card apply:
+
+  z-lab/Qwen3-8B-DFlash-b16           MIT       (DFlash: https://github.com/z-lab/dflash)
+  incoai/Qwen3.8-27B-DFlash2          Apache-2.0
+  incoai/Qwen3.6-35B-A3B-DFlash2      Apache-2.0
+
+See each repository's LICENSE and README for the exact terms and citation.
+
+Target models
+
+The Qwen3, Qwen3.8 and Qwen3.6 model weights (and their GGUF conversions) are
+not distributed with GGUFlash and keep the licenses of their publishers.

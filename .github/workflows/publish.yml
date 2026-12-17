@@ -1,0 +1,66 @@
+# Publish a reviewed draft release to PyPI. Started by hand only: running it is the approval step.
+#
+#   Actions -> publish -> Run workflow -> tag: v0.1.2
+#
+# It takes the exact wheel attached to the draft release by release.yml, checks it again, uploads it to PyPI with Trusted
+# Publishing (no token is stored anywhere; PyPI must list this repository and publish.yml as a trusted publisher), and then
+# publishes the GitHub release.
+name: publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish, e.g. v0.1.2 (its draft release must exist)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  pypi:
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/gguflash/
+    permissions:
+      contents: write     # read the draft release, then publish it
+      id-token: write     # Trusted Publishing to PyPI
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Fetch the wheel from the draft release and verify its checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = "true" ] || { echo "::error::$TAG is not a draft release"; exit 1; }
+          gh release download "$TAG" --pattern '*.whl' --pattern SHA256SUMS --dir dist
+          (cd dist && sha256sum -c SHA256SUMS) && rm dist/SHA256SUMS
+          ls -l dist
+
+      - name: Release gate again, on the exact file being published
+        env:
+          FORBIDDEN: ${{ secrets.GGUFLASH_FORBIDDEN_STRINGS }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          printf '%s\n' "$FORBIDDEN" > "$RUNNER_TEMP/forbidden.txt"
+          GGUFLASH_FORBIDDEN_FILE="$RUNNER_TEMP/forbidden.txt" python3 dev/release/check_wheel.py dist/*.whl --tag "$TAG"
+
+      - name: Upload to PyPI (Trusted Publishing)
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086   # v1.14.3
+        with:
+          packages-dir: dist/
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: gh release edit "$TAG" --draft=false --latest

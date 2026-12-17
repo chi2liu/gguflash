@@ -1,0 +1,7 @@
+build/
+gguflash
+*.o
+*.bin
+*.manifest
+__pycache__/
+.ipynb_checkpoints/
