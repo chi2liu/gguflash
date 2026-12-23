@@ -12,20 +12,20 @@ English | [简体中文](README.zh-CN.md)
 
 **GGUFlash is a fast, lossless inference engine for quantized GGUF models on NVIDIA GPUs.** It reads the same GGUF files as `llama.cpp` — no conversion —
 and breaks the memory-bandwidth limit of single-stream decoding with speculative decoding whose output is **byte-identical** to plain decoding: up to
-**6.2× faster than `llama.cpp` plain** on one H100.
+**7.7× faster than `llama.cpp` plain** on one H100.
 
-GGUFlash runs Qwen3-8B, Qwen3.8-27B and Qwen3.6-35B-A3B straight from their GGUF files with a DFlash / DFlash 2 block-diffusion draft, behind an
+GGUFlash runs Qwen3-8B, Qwen3.8-27B, Qwen3.6-35B-A3B and Muse-Glimmer-1.5-30B straight from their GGUF files with a DFlash / DFlash 2 block-diffusion draft, behind an
 OpenAI-compatible server with prefix caching, image input and concurrent requests. Speed is the only thing speculation changes.
 
 ## Highlights
 
-- 🔥 **Up to 6.2× faster than `llama.cpp`, output unchanged.** 1.29–1.88× faster than `llama.cpp` running the same DFlash / DFlash 2 draft checkpoints,
-  and 3.0–6.2× faster than its plain decoding. Plain decoding alone is already 1.26–1.44× `llama.cpp` on an H100.
-- 🎯 **Byte-identical speculation, checked on every run.** In 2,160 of 2,160 benchmark runs, speculative decoding produced exactly the tokens of plain
-  decoding — greedy and sampled, on prompts up to 30K tokens. No quality trade-off, no approximation.
-- ⚡ **Prefill is 2.0–3.8× faster** on identical token sequences (Qwen3.6-35B-A3B: 18–26K vs 5.1–7.9K tok/s; Qwen3.8-27B: 6.2–6.7K vs 2.0–2.7K).
-- 🧩 **Built for the models that are hard to accelerate.** Gated-DeltaNet hybrids and mixture-of-experts: a state tape rolls recurrent layers back to the
-  last accepted token, so a rejected draft costs nothing to undo and nothing to recompute.
+- 🔥 **Up to 7.7× faster than `llama.cpp`, output unchanged.** 1.29–1.88× faster than `llama.cpp` running the same DFlash / DFlash 2 draft checkpoints,
+  and 3.0–7.7× faster than its plain decoding. Plain decoding alone is already 1.26–1.44× `llama.cpp` on an H100.
+- 🎯 **Byte-identical speculation, checked on every run.** In 2,880 of 2,880 H100 benchmark runs across four model families, speculative decoding produced
+  exactly the tokens of plain decoding — greedy and sampled, on prompts up to 30K tokens. No quality trade-off, no approximation.
+- ⚡ **Fast prefill** on identical token sequences (Qwen3.6-35B-A3B: 18–26K vs 5.1–7.9K tok/s; Qwen3.8-27B: 6.2–6.7K vs 2.0–2.7K; Muse-Glimmer-1.5-30B: up to 4.1K tok/s).
+- 🧩 **Built for the models that are hard to accelerate.** Gated-DeltaNet hybrids, 256-expert mixture-of-experts, and sliding-window + full-attention
+  hybrids: state tapes and deterministic verify/fold kernels ensure a rejected draft costs nothing to undo and nothing to recompute.
 - 📦 **Your existing GGUF files.** Q4_K, Q5_K, Q6_K, Q8_0, IQ4_XS and IQ4_NL, including the mixed-precision `UD-Q4_K_M` files. Nothing to convert.
 - 🚀 **One command, no compiler.** `pip install gguflash` — the wheel carries prebuilt CUDA engines and pulls cuBLAS from NVIDIA's own wheel.
 - 🖥️ **A production server, not just a kernel.** OpenAI-compatible API, prefix cache, image input, concurrent speculative lanes, paged and int8 KV cache.
@@ -33,8 +33,12 @@ OpenAI-compatible server with prefix caching, image input and concurrent request
 
 ## Performance
 
+![Single-stream decode throughput on NVIDIA H100](docs/assets/benchmark-decode.svg)
+
+![Normalized decode speedup on NVIDIA H100](docs/assets/benchmark-speedup.svg)
+
 Decode speed in tokens/s, **H100, release benchmark**: 80 MT-Bench / HumanEval / GSM8K prompts per dataset, each run three times, 256 new tokens, greedy.
-Baseline `llama.cpp` (commit f5100a8, `-fa on -ngl 99`) with its own DFlash / DFlash 2 speculation using the same draft checkpoints.
+Baseline `llama.cpp` (`-fa on -ngl 99`; commit f5100a8 for Qwen, 5c9cd37 for Muse) with its own DFlash / DFlash 2 speculation using the same draft checkpoints.
 
 | Model | Dataset | llama.cpp | llama.cpp + DFlash(2) | GGUFlash plain | GGUFlash speculative | vs llama.cpp + DFlash(2) |
 |---|---|---:|---:|---:|---:|---:|
@@ -47,6 +51,9 @@ Baseline `llama.cpp` (commit f5100a8, `-fa on -ngl 99`) with its own DFlash / DF
 | Qwen3.6-35B-A3B | MT-Bench | 242.9 | 434 | 331.8 | **718** | 1.65× |
 | | HumanEval | 242.7 | 487 | 332.2 | **814** | 1.67× |
 | | GSM8K | 242.4 | 506 | 331.2 | **869** | 1.72× |
+| Muse-Glimmer-1.5-30B | MT-Bench | 91.2 | 282 | 129.8 | **500** | 1.77× |
+| | HumanEval | 92.2 | 400 | 129.6 | **701** | 1.75× |
+| | GSM8K | 92.6 | 431 | 130.0 | **710** | 1.65× |
 
 Prefill, H100, one prompt, best of 3. Both engines read the same token sequences:
 
@@ -55,6 +62,7 @@ Prefill, H100, one prompt, best of 3. Both engines read the same token sequences
 | Qwen3-8B | 26.3 | 23.9 | 21.1 | 17.7 | — |
 | Qwen3.8-27B | 6.66 | 6.60 | 6.56 | 6.20 | 5.07 |
 | Qwen3.6-35B-A3B | 18.2 | 26.2 | 25.9 | 25.5 | — |
+| Muse-Glimmer-1.5-30B | 4.13 | 3.08 | 2.60 | 2.22 | 1.51 |
 
 thousand tokens/s. Also measured on an A100 and an RTX PRO 6000, with byte-identical outputs there too: speculative GGUFlash is 1.63–2.04× (8B),
 1.26–1.34× (27B) and 1.81–1.86× (35B-A3B) faster than `llama.cpp` + DFlash(2) on the A100, and 1.25–1.57×, 1.00–1.07× and 1.33–1.34× on the RTX PRO 6000.
@@ -95,6 +103,7 @@ GGUFlash picks the matching DFlash draft for each model below automatically.
 | Qwen3-8B | [`unsloth/Qwen3-8B-GGUF:Q4_K_M`](https://huggingface.co/unsloth/Qwen3-8B-GGUF/tree/main) | [`z-lab/Qwen3-8B-DFlash-b16`](https://huggingface.co/z-lab/Qwen3-8B-DFlash-b16/tree/main) | none (text only) |
 | Qwen3.8-27B | [`unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M`](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/tree/main) | [`incoai/Qwen3.8-27B-DFlash2`](https://huggingface.co/incoai/Qwen3.8-27B-DFlash2/tree/main) | [`mmproj-F16.gguf`](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/tree/main) |
 | Qwen3.6-35B-A3B | [`unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_M`](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/tree/main) | [`incoai/Qwen3.6-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen3.6-35B-A3B-DFlash2/tree/main) | [`mmproj-F16.gguf`](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/tree/main) |
+| Muse-Glimmer-1.5-30B | [`meta-models/Muse-Glimmer-1.5-30B-GGUF:INT4-Q4_K`](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/tree/main) | [`meta-models/Muse-Glimmer-1.5-30B-assistant`](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant/tree/main) | [`mmproj-Muse-Glimmer-1.5-30B-INT4.gguf`](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/tree/main) |
 
 Use `--model OWNER/REPO:VARIANT` to select a GGUF variant. The family is read from the GGUF header, so other quantisations of these models work too
 (see [docs/models.md](docs/models.md)). For image input add `--mmproj`, which needs `pip install "gguflash[vision]"`:
@@ -145,7 +154,7 @@ The main `gguflash serve` options (all of them: [docs/server.md](docs/server.md)
 | `--cache-mb` | `6144` | prefix cache: multi-turn chats do not re-prefill |
 | `--gpu` | `0` | one process per GPU; scale out behind a load balancer |
 | `--lanes` | `0` | concurrent requests decoded together with speculation (`auto`: per-model cap) |
-| `--mmproj` | off | image input (27B, 35B-A3B) |
+| `--mmproj` | off | image input (27B, 35B-A3B, Muse-30B) |
 | `--engine-arg` | | engine flag passed through, e.g. `--engine-arg=--kv --engine-arg=q8` (int8 KV), `--engine-arg=--kv-paged` |
 
 Other commands: `gguflash run --model ... --prompt TEXT` (one prompt, plain and speculative side by side with an equality check), `gguflash bench`
@@ -161,6 +170,7 @@ per-row states that is folded into the committed state with the same fused arith
 
 ## News
 
+- **2026-12** — Added full `Muse-Glimmer-1.5-30B` support (DFlash 2 speculation with candidate selector, sliding-window + full attention, vision tower, lanes, paged and int8 KV cache): up to 710 tok/s and 7.7× `llama.cpp` plain on H100.
 - **2026-12** — GGUFlash 0.1.1: `gguflash bench` / `gguflash check` pass engine flags such as `--mode` through unchanged.
 - **2026-12** — GGUFlash 0.1.0: three model families, DFlash / DFlash 2 speculation, paged and int8 KV cache, vision input, and an OpenAI-compatible
   server. Release notes: [docs/release-notes/0.1.0.md](docs/release-notes/0.1.0.md).
@@ -185,8 +195,8 @@ GGUFlash builds on publicly released work — the draft checkpoints it uses, and
 
 - **Splash** — the local Apple-silicon engine whose design GGUFlash follows on CUDA. <https://github.com/incoai/splash>
 - **DFlash** (Qwen3-8B draft) — <https://github.com/z-lab/dflash> · [`z-lab/Qwen3-8B-DFlash-b16`](https://huggingface.co/z-lab/Qwen3-8B-DFlash-b16)
-- **DFlash 2** (Qwen3.8-27B and Qwen3.6-35B-A3B drafts) — [`incoai/Qwen3.8-27B-DFlash2`](https://huggingface.co/incoai/Qwen3.8-27B-DFlash2) · [`incoai/Qwen3.6-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen3.6-35B-A3B-DFlash2)
-- **Models** — [Qwen3-8B](https://huggingface.co/unsloth/Qwen3-8B-GGUF) · [Qwen3.8-27B](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) · [Qwen3.6-35B-A3B](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF)
+- **DFlash 2** (Qwen3.8-27B, Qwen3.6-35B-A3B and Muse-Glimmer-1.5-30B drafts) — [`incoai/Qwen3.8-27B-DFlash2`](https://huggingface.co/incoai/Qwen3.8-27B-DFlash2) · [`incoai/Qwen3.6-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen3.6-35B-A3B-DFlash2) · [`meta-models/Muse-Glimmer-1.5-30B-assistant`](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant)
+- **Models** — [Qwen3-8B](https://huggingface.co/unsloth/Qwen3-8B-GGUF) · [Qwen3.8-27B](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) · [Qwen3.6-35B-A3B](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF) · [Muse-Glimmer-1.5-30B](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF)
 - **Baseline** — `llama.cpp` (commit f5100a8), MIT: <https://github.com/ggml-org/llama.cpp>
 
 ## Contributing

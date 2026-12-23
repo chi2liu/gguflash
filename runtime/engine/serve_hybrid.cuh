@@ -105,7 +105,7 @@ template <class E, class DF> struct ServeHybrid {   // E: the family engine, DF:
     bool stopnow = push(&first, 1);
     while (!stopnow) {
       if (is_cancelled(id)) { finish = "cancel"; break; }
-      int d[MAXR]; const int nd = ngram_draft(seq, 7, 6, d); int a = 0; int acc[MAXR];
+      int d[MAXR]; const int nd = (D.blk >= 16) ? ngram_draft(seq, D.blk - 1, 24, d) : ngram_draft(seq, 7, 6, d); int a = 0; int acc[MAXR];
       if (nd > 0) {
         int toks[MAXR]; toks[0] = anchor; for (int i = 0; i < nd; i++) toks[1 + i] = d[i];
         int out[MAXR]; e.run_rows(pos, toks, 1 + nd, out, 8);
@@ -113,10 +113,10 @@ template <class E, class DF> struct ServeHybrid {   // E: the family engine, DF:
         for (int i = 0; i <= a; i++) acc[i] = out[i];
       } else {
         e.ctl_consecutive(pos, &anchor, 1); D.run_block(e, pos, anchor);
-        CK(cudaGraphLaunch(e.graph(8, 8), e.st));
-        CK(cudaMemcpyAsync(ho_t, e.b.out, 8 * 4, cudaMemcpyDeviceToHost, e.st)); CK(cudaMemcpyAsync(ho_d, D.dout, 7 * 4, cudaMemcpyDeviceToHost, e.st));
+        const int B = D.blk; CK(cudaGraphLaunch(e.graph(B, 8), e.st));
+        CK(cudaMemcpyAsync(ho_t, e.b.out, B * 4, cudaMemcpyDeviceToHost, e.st)); CK(cudaMemcpyAsync(ho_d, D.dout, (B - 1) * 4, cudaMemcpyDeviceToHost, e.st));
         CK(cudaStreamSynchronize(e.st));
-        while (a < 7 && ho_d[a] == ho_t[a]) a++;
+        while (a < B - 1 && ho_d[a] == ho_t[a]) a++;
         for (int i = 0; i <= a; i++) acc[i] = ho_t[i];
       }
       for (int i = 0; i <= a; i++) { seq.push_back(acc[i]); seqk.push_back(acc[i]); } anchor = acc[a];

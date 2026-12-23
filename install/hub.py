@@ -46,6 +46,7 @@ def resolve_model(spec, revision=None):
     exact = [f for f in pick if variant and re.search(rf"[-_./]{re.escape(variant.lower())}(-\d{{5}}-of-\d{{5}})?\.gguf$", f.lower())]
     if exact: pick = exact
     if not variant or "mmproj" not in variant.lower(): pick = [f for f in pick if "mmproj" not in f.lower()] or pick
+    if not variant or "dflash" not in variant.lower(): pick = [f for f in pick if not os.path.basename(f).lower().startswith("dflash")] or pick
     pick.sort(key=lambda f: (len(re.sub(r"-\d{5}-of-\d{5}", "", f)), f))     # 'Q4_K_M' picks Qwen3-8B-Q4_K_M.gguf before Qwen3-8B-UD-Q4_K_M.gguf
     if not pick: raise SystemExit(f"no .gguf file matching '{variant}' in {repo}")
     if base: return os.path.join(base, sorted(group(pick))[0])
@@ -55,16 +56,39 @@ def resolve_model(spec, revision=None):
         p = _download(hf, repo, f, revision); local = local or p
     return local
 
+def _ensure_exported(src, out, kind):
+    outsel = out + "sel"
+    from .export_draft import export, export_selector, has_selector
+    if not (os.path.exists(out + ".bin") and os.path.exists(out + ".manifest")): export(src, out, kind)
+    if kind == "dflash2" and has_selector(src) and not (os.path.exists(outsel + ".bin") and os.path.exists(outsel + ".manifest")): export_selector(src, outsel)
+    return out
+
 def resolve_draft(model_path, draft=None):
-    """Explicit draft directory prefix wins; otherwise download + export the draft of the model's family (cached)."""
-    if draft and draft != "auto": return os.path.expanduser(draft)
+    """Explicit draft prefix wins; a local safetensors directory or 'auto' exports to the draft cache (including DFlash2 selector)."""
+    if draft and draft != "auto":
+        p = os.path.expanduser(draft)
+        if os.path.isdir(p) and os.path.isfile(os.path.join(p, "model.safetensors")):
+            import hashlib
+            info = gguf.describe(model_path); fam = families.lookup(info["arch"], info["embedding_length"])
+            key = "local-" + hashlib.sha1(os.path.abspath(p).encode()).hexdigest()[:12]
+            return _ensure_exported(p, os.path.join(paths.draft_dir(key), "draft"), fam.draft_kind if fam else "dflash")
+        return p
     info = gguf.describe(model_path); fam = families.lookup(info["arch"], info["embedding_length"])
     if fam is None:
         print(f"no DFlash draft is known for {info['arch']} (hidden {info['embedding_length']}); use --draft PATH", file=sys.stderr); return None
     out = os.path.join(paths.draft_dir(fam.draft_repo), "draft")
-    if os.path.exists(out + ".bin") and os.path.exists(out + ".manifest"): return out
+    outsel = out + "sel"
+    if os.path.exists(out + ".bin") and os.path.exists(out + ".manifest"):
+        if fam.draft_kind == "dflash2" and not (os.path.exists(outsel + ".bin") and os.path.exists(outsel + ".manifest")):
+            try:
+                src = _hf().snapshot_download(fam.draft_repo, allow_patterns=["config.json", "model.safetensors"], local_files_only=True)
+                from .export_draft import export_selector, has_selector
+                if has_selector(src): export_selector(src, outsel)
+            except Exception: pass
+        return out
     print(f"downloading draft {fam.draft_repo} (license: {fam.draft_license}) and exporting it to {out}.bin", file=sys.stderr)
     src = _hf().snapshot_download(fam.draft_repo, allow_patterns=["config.json", "model.safetensors"])
-    from .export_draft import export
+    from .export_draft import export, export_selector, has_selector
     export(src, out, fam.draft_kind)
+    if fam.draft_kind == "dflash2" and has_selector(src): export_selector(src, outsel)
     return out

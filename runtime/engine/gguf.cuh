@@ -3,7 +3,7 @@
 struct Tensor { std::string name; int type; std::vector<uint64_t> dims; uint64_t off; };
 struct Gguf {
   uint8_t* base = nullptr; size_t size = 0;
-  std::map<std::string, std::string> sval; std::map<std::string, double> nval;
+  std::map<std::string, std::string> sval; std::map<std::string, double> nval; std::map<std::string, std::vector<int>> aval;
   std::map<std::string, Tensor> tensors; size_t data_start = 0;
 };
 struct Rd { const uint8_t* p; template <class T> T get() { T v; memcpy(&v, p, sizeof(T)); p += sizeof(T); return v; }
@@ -33,7 +33,17 @@ static Gguf load_gguf(const char* path) {
     else if (t == 4) g.nval[k] = r.get<uint32_t>();
     else if (t == 5) g.nval[k] = r.get<int32_t>();
     else if (t == 6) g.nval[k] = r.get<float>();
+    else if (t == 7) g.nval[k] = r.get<uint8_t>();
     else if (t == 10) g.nval[k] = (double)r.get<uint64_t>();
+    else if (t == 9) {
+      uint32_t et = r.get<uint32_t>(); uint64_t n = r.get<uint64_t>();
+      g.nval[k + ".len"] = (double)n;
+      if ((et == 4 || et == 5 || et == 7) && n <= 4096) {
+        std::vector<int> av(n);
+        for (uint64_t j = 0; j < n; j++) av[j] = et == 7 ? (int)r.get<uint8_t>() : (int)r.get<int32_t>();
+        g.aval[k] = std::move(av);
+      } else { for (uint64_t j = 0; j < n; j++) skip_val(r, et); }
+    }
     else skip_val(r, t);
     if (k == "general.alignment") align = (uint64_t)g.nval[k];
   }

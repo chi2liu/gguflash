@@ -4,13 +4,13 @@ import asyncio, json, os, random, re, time, uuid
 
 from .common import STOPS, log
 from .images import IMG_PLACEHOLDER, ImageError, load_image_bytes, prepare_image
-from .output import OutputParser, ToolStreamer, StopFilter, THINK_O, THINK_C, TOOL_O, TOOL_C
+from .output import OutputParser, MuseOutputParser, ToolStreamer, StopFilter, THINK_O, THINK_C, TOOL_O, TOOL_C
 
 class Server:
     def __init__(self, args, side, engine):
         self.a, self.side, self.eng = args, side, engine; self.model_name = args.served_model_name; self.loop = asyncio.get_event_loop()
     async def sc(self, path, d): return await self.loop.run_in_executor(None, self.side.post, path, d)
-    async def tokenize(self, text): return (await self.sc("/tokenize", {"content": text, "add_special": False, "parse_special": True}))["tokens"]
+    async def tokenize(self, text): return (await self.sc("/tokenize", {"content": text, "add_special": self.a.family == "muse" and not text.startswith("<|begin_of_text|>"), "parse_special": True}))["tokens"]
     async def detok(self, ids): return (await self.sc("/detokenize", {"tokens": ids}))["content"]
 
     def sampling(self, body, n_prompt):
@@ -31,9 +31,10 @@ class Server:
             if lu > 1: cand.append(lu)
             for k in cand:
                 t = (await self.sc("/apply-template", {"messages": messages[:k], "chat_template_kwargs": kwargs, **({"tools": tools} if tools else {})}))["prompt"]
-                cut = t.rfind("<|im_end|>\n")
+                mark = "<|eot|>" if self.a.family == "muse" else "<|im_end|>\n"
+                cut = t.rfind(mark)
                 if cut < 0: continue
-                pre = await self.tokenize(t[:cut + len("<|im_end|>\n")])
+                pre = await self.tokenize(t[:cut + len(mark)])
                 if 32 <= len(pre) < len(ids) and ids[:len(pre)] == pre: pts.append(len(pre))
         except Exception as e: log("cache point detection failed:", e)
         return pts
@@ -50,7 +51,7 @@ class Server:
                     elif e["ev"] in ("done", "error"): break
         except Exception as ex: log("tool probe failed:", ex)
         raw = (await self.detok(got)) if got else ""
-        cand = re.split(r'[>"\n]', raw, 1)[0].strip()
+        cand = re.split(r'[<>"\s]', raw, 1)[0].strip()
         if cand in names: return cand
         last = next((m.get("content") or "" for m in reversed(msgs) if m.get("role") == "user"), "")
         words = set(re.findall(r"[a-z0-9]+", last.lower())); best, bs = names[0], -1
@@ -161,7 +162,7 @@ class Server:
                 try: os.unlink(pth)
                 except OSError: pass
     async def _chat(self, req, w):
-        msgs = []
+        msgs = []; tc_names = {}; img_mark = f"__GGUFLASH_IMG_{uuid.uuid4().hex}__" if self.a.family == "muse" else IMG_PLACEHOLDER
         for m in req.get("messages") or []:
             m = dict(m)
             if isinstance(m.get("content"), list):
@@ -173,21 +174,30 @@ class Server:
                         u = x.get("image_url"); u = u.get("url") if isinstance(u, dict) else (u or x.get("url"))
                         if not isinstance(u, str): return await self.error(w, "400 Bad Request", "image_url part without a url")
                         if not self.a.mmproj: return await self.error(w, "400 Bad Request", "this server was started without --mmproj: image input is not available")
-                        try: raw = load_image_bytes(u, self.a.image_root); h_, w_, pth = await self.loop.run_in_executor(None, prepare_image, raw, self.a.max_image_pixels)
+                        try: raw = load_image_bytes(u, self.a.image_root); h_, w_, pth = await self.loop.run_in_executor(None, prepare_image, raw, self.a.max_image_pixels, self.a.family)
                         except ImageError as e: return await self.error(w, "400 Bad Request", str(e))
-                        req["__tmp"].append(pth); req.setdefault("__images", []).append((h_, w_, pth)); parts.append(IMG_PLACEHOLDER)
+                        req["__tmp"].append(pth); req.setdefault("__images", []).append((h_, w_, pth)); parts.append(img_mark)
                 m["content"] = "".join(parts)
             if m.get("role") == "assistant" and m.get("content") is None and m.get("tool_calls"): m["content"] = ""
             for tc in m.get("tool_calls") or []:
                 fn = tc.get("function", {})
+                if tc.get("id") and fn.get("name"): tc_names[tc["id"]] = fn["name"]
                 if isinstance(fn.get("arguments"), str):
                     try: fn["arguments"] = json.loads(fn["arguments"])
                     except Exception: pass
+            if m.get("role") == "tool" and not m.get("name") and m.get("tool_call_id") in tc_names:
+                m["name"] = tc_names[m["tool_call_id"]]
             msgs.append(m)
         if not msgs: return await self.error(w, "400 Bad Request", "messages must be a non-empty list")
         kwargs = dict(req.get("chat_template_kwargs") or {})
-        if req.get("enable_thinking") is False or (isinstance(req.get("thinking"), dict) and req["thinking"].get("type") == "disabled") or req.get("reasoning_effort") == "none": kwargs["enable_thinking"] = False
-        elif req.get("reasoning_effort") in ("low", "medium", "high", "xhigh"): kwargs["reasoning_effort"] = req["reasoning_effort"]
+        think_off = req.get("enable_thinking") is False or (isinstance(req.get("thinking"), dict) and req["thinking"].get("type") == "disabled") or req.get("reasoning_effort") == "none" or kwargs.get("enable_thinking") is False
+        if self.a.family == "muse":
+            kwargs.pop("enable_thinking", None)
+            if think_off: kwargs.setdefault("reasoning_effort", "low")
+            elif req.get("reasoning_effort") in ("low", "medium", "high", "xhigh"): kwargs["reasoning_effort"] = req["reasoning_effort"]
+        else:
+            if think_off: kwargs["enable_thinking"] = False
+            elif req.get("reasoning_effort") in ("low", "medium", "high", "xhigh"): kwargs["reasoning_effort"] = req["reasoning_effort"]
         tc = req.get("tool_choice"); forced = None                       # None: the model decides; "": some tool call is required; name: that function is required
         if tc == "required": forced = ""
         elif isinstance(tc, dict) and isinstance(tc.get("function"), dict) and tc["function"].get("name"): forced = tc["function"]["name"]
@@ -197,19 +207,27 @@ class Server:
         if forced and forced not in names: return await self.error(w, "400 Bad Request", f"tool_choice names '{forced}', which is not in tools")
         try: text = (await self.sc("/apply-template", {"messages": msgs, "chat_template_kwargs": kwargs, **({"tools": tools} if tools else {})}))["prompt"]
         except ValueError as e: return await self.error(w, "400 Bad Request", "chat template rejected the request: " + str(e))
-        in_think = text.rstrip().endswith(THINK_O); prefill = ""
+        in_think = text.rstrip().endswith(THINK_O); prefill = ""; muse_in_user = False
         if forced is not None:                                           # force a tool call: close an open reasoning block and start the call in the model's own format
             if in_think: text += "\n" + THINK_C + "\n\n"; in_think = False
-            def mk_prefill(name): return TOOL_O + "\n" + (('{"name": "' + (name + '", "arguments": {' if name else "")) if self.a.family == "8" else ("<function=" + (name + ">\n" if name else "")))
+            def mk_prefill(name):
+                if self.a.family == "muse":
+                    return (' to=' + name + '<|message|><atem:function_calls>\n<atem:invoke name="' + name + '">\n') if name else " to=self<|message|><|eom|><|start|>assistant to="
+                return TOOL_O + "\n" + (('{"name": "' + (name + '", "arguments": {' if name else "")) if self.a.family == "8" else ("<function=" + (name + ">\n" if name else "")))
             if forced == "":                                                 # some tool is required: let the model pick one (short greedy probe), then continue with that tool named
                 forced = await self.pick_tool(text + mk_prefill(""), tools, msgs, names)
             prefill = mk_prefill(forced); text += prefill
+        elif self.a.family == "muse" and think_off and not tools:
+            text += " to=user<|message|>"; muse_in_user = True
         images = req.get("__images") or []
         if images:
-            if text.count("<|image_pad|>") != len(images): return await self.error(w, "400 Bad Request", "the chat template did not place one image placeholder per image part")
+            pad_tok = img_mark if self.a.family == "muse" else "<|image_pad|>"
+            if text.count(pad_tok) != len(images): return await self.error(w, "400 Bad Request", "the chat template did not place one image placeholder per image part")
             if forced is not None: return await self.error(w, "400 Bad Request", "tool_choice with image input is not supported")
-            pieces = text.split("<|image_pad|>"); text = pieces[0]
-            for (h_, w_, _), rest in zip(images, pieces[1:]): text += "<|image_pad|>" * ((h_ // 32) * (w_ // 32)) + rest
+            pieces = text.split(pad_tok); text = pieces[0]
+            for (h_, w_, _), rest in zip(images, pieces[1:]):
+                if self.a.family == "muse": text += "<|image_start|>" + "<|patch|>" * ((h_ // 28) * (w_ // 28)) + "<|image_end|>" + rest
+                else: text += "<|image_pad|>" * ((h_ // 32) * (w_ // 32)) + rest
         ids = await self.tokenize(text)
         if len(ids) + 17 > self.eng.maxctx: return await self.error(w, "400 Bad Request", f"This model's maximum context length is {self.eng.maxctx} tokens, but the prompt has {len(ids)} tokens.", code="context_length_exceeded")
         cps = [] if images else await self.cache_points(msgs, tools, kwargs, ids); p = self.sampling(req, len(ids))
@@ -228,7 +246,7 @@ class Server:
                 if c["function"]["name"] not in names: return False
             return bool(calls)
         async def attempt(pp):
-            parser = OutputParser(in_think); ch = {"content": [], "reasoning": []}; streamer = ToolStreamer()
+            parser = MuseOutputParser(muse_in_user) if self.a.family == "muse" else OutputParser(in_think); ch = {"content": [], "reasoning": []}; streamer = ToolStreamer()
             if prefill: parser.feed(prefill)
             async def sink(kind, t):
                 ch[kind].append(t)

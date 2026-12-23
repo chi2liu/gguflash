@@ -20,8 +20,9 @@ __global__ void __launch_bounds__(NW * 32) gemv_bf16(BArgs a) {
   constexpr int NTS = NT < 4 ? NT : 4;
   __shared__ float red[NW][NTS * 4][32];
   const int bid = blockIdx.x;
-  const int si = (a.nseg > 1 && bid >= a.seg[1].block0) ? ((a.nseg > 2 && bid >= a.seg[2].block0) ? 2 : 1) : 0;
-  const BSeg& s = a.seg[si];
+  BSeg s = a.seg[0];
+  if (a.nseg > 1 && bid >= a.seg[1].block0) s = a.seg[1];
+  if (a.nseg > 2 && bid >= a.seg[2].block0) s = a.seg[2];
   const int tile = bid - s.block0, warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
   const int ksteps = a.K >> 4;
   float acc[NT][4];
@@ -243,3 +244,8 @@ __global__ void dflash_finish(const int* out, Ctl* tctl, int* dout) {
 }
 
 
+
+__global__ void dflash_finish_from0(const int* out, Ctl* tctl, int* dout, int nprop) {
+  pdl_trigger(); pdl_wait();
+  if ((int)threadIdx.x < nprop) { tctl->tok[1 + threadIdx.x] = out[threadIdx.x]; dout[threadIdx.x] = out[threadIdx.x]; }
+}

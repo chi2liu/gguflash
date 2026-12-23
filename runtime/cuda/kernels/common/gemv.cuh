@@ -271,3 +271,281 @@ __global__ void __launch_bounds__(NW * 32) gemv_mma(MArgs a) {
 }
 
 
+
+// Specialized single-format Tensor-Core GEMVs: zero format branches, BM=2 weight-tile reuse for NT>=2 (halves L2 xB/xsc traffic).
+__device__ __forceinline__ float sel_f16(uint4 v, int idx) {
+  uint32_t w = (idx >> 1) == 0 ? v.x : (idx >> 1) == 1 ? v.y : (idx >> 1) == 2 ? v.z : v.w;
+  uint16_t u = (uint16_t)((w >> ((idx & 1) * 16)) & 0xFFFFu);
+  return __half2float(__ushort_as_half(u));
+}
+#define GEMV_MB_Q80(NT, NW, BM) ((BM) == 1 ? ((NW) == 8 ? ((NT) == 1 ? 3 : 2) : ((NT) == 1 ? 2 : 1)) : ((NW) == 8 && (NT) <= 2 ? 2 : 1))
+#define GEMV_MB_Q4K(NT, NW, BM) ((BM) == 1 ? ((NW) == 8 ? ((NT) == 1 ? 3 : 2) : ((NT) == 1 ? 2 : 1)) : ((NW) == 8 && (NT) <= 2 ? 2 : 1))
+
+template <int NT, int NW, int BM = 1>
+__global__ void __launch_bounds__(NW * 32, GEMV_MB_Q4K(NT, NW, BM)) gemv_q4k(MArgs a) {
+  constexpr int NTS = NT < 4 ? NT : 4;
+  __shared__ float red[NW][NTS * 4][32];
+  const int bid = blockIdx.x * BM;
+  const void *p0 = a.seg[0].p0, *p1 = a.seg[0].p1, *p2 = a.seg[0].p2;
+  int b0 = a.seg[0].block0;
+  if (a.nseg > 1 && bid >= a.seg[1].block0) { p0 = a.seg[1].p0; p1 = a.seg[1].p1; p2 = a.seg[1].p2; b0 = a.seg[1].block0; }
+  if (a.nseg > 2 && bid >= a.seg[2].block0) { p0 = a.seg[2].p0; p1 = a.seg[2].p1; p2 = a.seg[2].p2; b0 = a.seg[2].block0; }
+  if (a.nseg > 3 && bid >= a.seg[3].block0) { p0 = a.seg[3].p0; p1 = a.seg[3].p1; p2 = a.seg[3].p2; b0 = a.seg[3].block0; }
+  const int tile = bid - b0;
+  const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, g = lane >> 2, t4 = lane & 3;
+  const int nsb = a.K >> 8, ngroups = a.K >> 5;
+  float acc[BM][NT][4];
+#pragma unroll
+  for (int m = 0; m < BM; m++)
+#pragma unroll
+    for (int n = 0; n < NT; n++)
+#pragma unroll
+      for (int e = 0; e < 4; e++) acc[m][n][e] = 0.f;
+  pdl_trigger();
+  const uint4* qs = (const uint4*)p0; const uint4* meta = (const uint4*)p1; const uint32_t* dd = (const uint32_t*)p2;
+  bool first = true;
+  if constexpr (NT <= 2 || NW == 8) {
+    for (int sb = warp; sb < nsb; sb += NW) {
+      uint4 w[BM][4], mA[BM], mB[BM]; float2 dA[BM], dB[BM];
+#pragma unroll
+      for (int m = 0; m < BM; m++) {
+        const size_t base = (size_t)(tile + m) * nsb + sb;
+#pragma unroll
+        for (int k = 0; k < 4; k++) w[m][k] = __ldg(qs + base * 128 + k * 32 + lane);
+        mA[m] = __ldg(meta + base * 16 + g); mB[m] = __ldg(meta + base * 16 + g + 8);
+        dA[m] = __half22float2(*(const half2*)&dd[base * 16 + g]); dB[m] = __half22float2(*(const half2*)&dd[base * 16 + g + 8]);
+      }
+      if (first) { pdl_wait(); first = false; }
+#pragma unroll
+      for (int j = 0; j < 8; j++) {
+        const int k = j >> 1, sh = (j & 1) * 4;
+        const uint32_t msk = 0x0F0F0F0Fu;
+        const int group = sb * 8 + j;
+        uint32_t a0[BM], a1[BM], a2[BM], a3[BM]; float Af[BM], Bf[BM], Ag[BM], Bg[BM];
+#pragma unroll
+        for (int m = 0; m < BM; m++) {
+          a0[m] = (w[m][k].x >> sh) & msk; a2[m] = (w[m][k].y >> sh) & msk;
+          a1[m] = (w[m][k].z >> sh) & msk; a3[m] = (w[m][k].w >> sh) & msk;
+          Af[m] = dA[m].x * (float)sel_byte(mA[m], j); Bf[m] = dA[m].y * (float)sel_byte(mA[m], 8 + j);
+          Ag[m] = dB[m].x * (float)sel_byte(mB[m], j); Bg[m] = dB[m].y * (float)sel_byte(mB[m], 8 + j);
+        }
+#pragma unroll
+        for (int n = 0; n < NT; n++) {
+          const uint2 b = *((const uint2*)a.xB + ((size_t)n * ngroups + group) * 32 + lane);
+          const float4 xv = *((const float4*)a.xsc + ((size_t)n * ngroups + group) * 4 + t4);
+#pragma unroll
+          for (int m = 0; m < BM; m++) {
+            int c[4];
+            mma_k32(c, a0[m], a1[m], a2[m], a3[m], b.x, b.y);
+            acc[m][n][0] += xv.x * (Af[m] * (float)c[0] - Bf[m] * xv.y);
+            acc[m][n][1] += xv.z * (Af[m] * (float)c[1] - Bf[m] * xv.w);
+            acc[m][n][2] += xv.x * (Ag[m] * (float)c[2] - Bg[m] * xv.y);
+            acc[m][n][3] += xv.z * (Ag[m] * (float)c[3] - Bg[m] * xv.w);
+          }
+        }
+      }
+    }
+  } else {
+    for (int sb = warp; sb < nsb; sb += NW) {
+      uint4 wk[BM], mA[BM], mB[BM]; float2 dA[BM], dB[BM];
+#pragma unroll
+      for (int m = 0; m < BM; m++) {
+        const size_t base = (size_t)(tile + m) * nsb + sb;
+        wk[m] = __ldg(qs + base * 128 + lane);
+        mA[m] = __ldg(meta + base * 16 + g); mB[m] = __ldg(meta + base * 16 + g + 8);
+        dA[m] = __half22float2(*(const half2*)&dd[base * 16 + g]); dB[m] = __half22float2(*(const half2*)&dd[base * 16 + g + 8]);
+      }
+      if (first) { pdl_wait(); first = false; }
+#pragma unroll 1
+      for (int j = 0; j < 8; j++) {
+        if ((j & 1) == 0 && j > 0) {
+#pragma unroll
+          for (int m = 0; m < BM; m++) wk[m] = __ldg(qs + ((size_t)(tile + m) * nsb + sb) * 128 + (j >> 1) * 32 + lane);
+        }
+        const int sh = (j & 1) * 4;
+        const uint32_t msk = 0x0F0F0F0Fu;
+        const int group = sb * 8 + j;
+#pragma unroll
+        for (int n = 0; n < NT; n++) {
+          const uint2 b = *((const uint2*)a.xB + ((size_t)n * ngroups + group) * 32 + lane);
+          const float4 xv = *((const float4*)a.xsc + ((size_t)n * ngroups + group) * 4 + t4);
+#pragma unroll
+          for (int m = 0; m < BM; m++) {
+            const uint32_t a0 = (wk[m].x >> sh) & msk, a2 = (wk[m].y >> sh) & msk;
+            const uint32_t a1 = (wk[m].z >> sh) & msk, a3 = (wk[m].w >> sh) & msk;
+            const float Af = dA[m].x * (float)sel_byte(mA[m], j), Bf = dA[m].y * (float)sel_byte(mA[m], 8 + j);
+            const float Ag = dB[m].x * (float)sel_byte(mB[m], j), Bg = dB[m].y * (float)sel_byte(mB[m], 8 + j);
+            int c[4];
+            mma_k32(c, a0, a1, a2, a3, b.x, b.y);
+            acc[m][n][0] += xv.x * (Af * (float)c[0] - Bf * xv.y);
+            acc[m][n][1] += xv.z * (Af * (float)c[1] - Bf * xv.w);
+            acc[m][n][2] += xv.x * (Ag * (float)c[2] - Bg * xv.y);
+            acc[m][n][3] += xv.z * (Ag * (float)c[3] - Bg * xv.w);
+          }
+        }
+      }
+    }
+  }
+  if (first) pdl_wait();
+  float* out = a.seg[0].out; int ldo = a.seg[0].ldo, mode = a.seg[0].mode, tb0 = a.seg[0].block0;
+  if (a.nseg > 1 && bid >= a.seg[1].block0) { out = a.seg[1].out; ldo = a.seg[1].ldo; mode = a.seg[1].mode; tb0 = a.seg[1].block0; }
+  if (a.nseg > 2 && bid >= a.seg[2].block0) { out = a.seg[2].out; ldo = a.seg[2].ldo; mode = a.seg[2].mode; tb0 = a.seg[2].block0; }
+  if (a.nseg > 3 && bid >= a.seg[3].block0) { out = a.seg[3].out; ldo = a.seg[3].ldo; mode = a.seg[3].mode; tb0 = a.seg[3].block0; }
+  const int rtile = bid - tb0;
+#pragma unroll
+  for (int m = 0; m < BM; m++) {
+#pragma unroll
+    for (int pass = 0; pass < NT / NTS; pass++) {
+#pragma unroll
+      for (int n = 0; n < NTS; n++)
+#pragma unroll
+        for (int e = 0; e < 4; e++) red[warp][n * 4 + e][lane] = acc[m][pass * NTS + n][e];
+      __syncthreads();
+      for (int idx = threadIdx.x; idx < NTS * 4 * 32; idx += NW * 32) {
+        const int e = idx >> 5, l = idx & 31;
+        float v = 0.f;
+#pragma unroll
+        for (int w = 0; w < NW; w++) v += red[w][e][l];
+        const int n = pass * NTS + (e >> 2), ei = e & 3, lg = l >> 2, lt = l & 3;
+        const int row = (rtile + m) * 16 + lg + (ei >> 1) * 8;
+        const int col = n * 8 + lt * 2 + (ei & 1);
+        if (col < a.R) { float* o = out + (size_t)col * ldo + row; if (mode == 0) *o = v; else *o += v; }
+      }
+      __syncthreads();
+    }
+  }
+}
+
+template <int NT, int NW, int BM = 1>
+__global__ void __launch_bounds__(NW * 32, GEMV_MB_Q80(NT, NW, BM)) gemv_q80(MArgs a) {
+  constexpr int NTS = NT < 4 ? NT : 4;
+  __shared__ float red[NW][NTS * 4][32];
+  const int bid = blockIdx.x * BM;
+  const void *p0 = a.seg[0].p0, *p1 = a.seg[0].p1;
+  int b0 = a.seg[0].block0;
+  if (a.nseg > 1 && bid >= a.seg[1].block0) { p0 = a.seg[1].p0; p1 = a.seg[1].p1; b0 = a.seg[1].block0; }
+  if (a.nseg > 2 && bid >= a.seg[2].block0) { p0 = a.seg[2].p0; p1 = a.seg[2].p1; b0 = a.seg[2].block0; }
+  if (a.nseg > 3 && bid >= a.seg[3].block0) { p0 = a.seg[3].p0; p1 = a.seg[3].p1; b0 = a.seg[3].block0; }
+  const int tile = bid - b0;
+  const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, g = lane >> 2, t4 = lane & 3;
+  const int nsb = a.K >> 8, ngroups = a.K >> 5;
+  float acc[BM][NT][4];
+#pragma unroll
+  for (int m = 0; m < BM; m++)
+#pragma unroll
+    for (int n = 0; n < NT; n++)
+#pragma unroll
+      for (int e = 0; e < 4; e++) acc[m][n][e] = 0.f;
+  pdl_trigger();
+  const uint4* wq = (const uint4*)p0; const uint4* dp = (const uint4*)p1;
+  bool first = true;
+  if constexpr (NT <= 2) {
+    for (int sb = warp; sb < nsb; sb += NW) {
+      uint4 dAv[BM], dBv[BM], W[BM][4];
+#pragma unroll
+      for (int m = 0; m < BM; m++) {
+        const size_t base = (size_t)(tile + m) * nsb + sb;
+        dAv[m] = __ldg(dp + base * 16 + g); dBv[m] = __ldg(dp + base * 16 + g + 8);
+#pragma unroll
+        for (int j = 0; j < 4; j++) W[m][j] = __ldg(wq + (base * 8 + j) * 32 + lane);
+      }
+      if (first) { pdl_wait(); first = false; }
+#pragma unroll
+      for (int h = 0; h < 2; h++) {
+        uint4 U[BM][4];
+#pragma unroll
+        for (int m = 0; m < BM; m++) {
+          const size_t base = (size_t)(tile + m) * nsb + sb;
+          if (h == 0) {
+#pragma unroll
+            for (int j = 0; j < 4; j++) U[m][j] = W[m][j];
+          } else {
+#pragma unroll
+            for (int j = 0; j < 4; j++) U[m][j] = __ldg(wq + (base * 8 + 4 + j) * 32 + lane);
+          }
+        }
+#pragma unroll
+        for (int j2 = 0; j2 < 4; j2++) {
+          const int j = h * 4 + j2;
+          const int group = sb * 8 + j;
+#pragma unroll
+          for (int n = 0; n < NT; n++) {
+            const uint2 b = *((const uint2*)a.xB + ((size_t)n * ngroups + group) * 32 + lane);
+            const float4 xv = *((const float4*)a.xsc + ((size_t)n * ngroups + group) * 4 + t4);
+#pragma unroll
+            for (int m = 0; m < BM; m++) {
+              const float Af = sel_f16(dAv[m], j), Ag = sel_f16(dBv[m], j);
+              int c[4];
+              mma_k32_s8(c, U[m][j2].x, U[m][j2].z, U[m][j2].y, U[m][j2].w, b.x, b.y);
+              acc[m][n][0] += xv.x * Af * (float)c[0];
+              acc[m][n][1] += xv.z * Af * (float)c[1];
+              acc[m][n][2] += xv.x * Ag * (float)c[2];
+              acc[m][n][3] += xv.z * Ag * (float)c[3];
+            }
+          }
+        }
+      }
+    }
+  } else {
+    for (int sb = warp; sb < nsb; sb += NW) {
+      uint4 dAv[BM], dBv[BM], W0[BM];
+#pragma unroll
+      for (int m = 0; m < BM; m++) {
+        const size_t base = (size_t)(tile + m) * nsb + sb;
+        dAv[m] = __ldg(dp + base * 16 + g); dBv[m] = __ldg(dp + base * 16 + g + 8);
+        W0[m] = __ldg(wq + (base * 8) * 32 + lane);
+      }
+      if (first) { pdl_wait(); first = false; }
+#pragma unroll 1
+      for (int j = 0; j < 8; j++) {
+        uint4 U[BM];
+#pragma unroll
+        for (int m = 0; m < BM; m++) U[m] = (j == 0) ? W0[m] : __ldg(wq + (((size_t)(tile + m) * nsb + sb) * 8 + j) * 32 + lane);
+        const int group = sb * 8 + j;
+#pragma unroll
+        for (int n = 0; n < NT; n++) {
+          const uint2 b = *((const uint2*)a.xB + ((size_t)n * ngroups + group) * 32 + lane);
+          const float4 xv = *((const float4*)a.xsc + ((size_t)n * ngroups + group) * 4 + t4);
+#pragma unroll
+          for (int m = 0; m < BM; m++) {
+            const float Af = sel_f16(dAv[m], j), Ag = sel_f16(dBv[m], j);
+            int c[4];
+            mma_k32_s8(c, U[m].x, U[m].z, U[m].y, U[m].w, b.x, b.y);
+            acc[m][n][0] += xv.x * Af * (float)c[0];
+            acc[m][n][1] += xv.z * Af * (float)c[1];
+            acc[m][n][2] += xv.x * Ag * (float)c[2];
+            acc[m][n][3] += xv.z * Ag * (float)c[3];
+          }
+        }
+      }
+    }
+  }
+  if (first) pdl_wait();
+  float* out = a.seg[0].out; int ldo = a.seg[0].ldo, mode = a.seg[0].mode, tb0 = a.seg[0].block0;
+  if (a.nseg > 1 && bid >= a.seg[1].block0) { out = a.seg[1].out; ldo = a.seg[1].ldo; mode = a.seg[1].mode; tb0 = a.seg[1].block0; }
+  if (a.nseg > 2 && bid >= a.seg[2].block0) { out = a.seg[2].out; ldo = a.seg[2].ldo; mode = a.seg[2].mode; tb0 = a.seg[2].block0; }
+  if (a.nseg > 3 && bid >= a.seg[3].block0) { out = a.seg[3].out; ldo = a.seg[3].ldo; mode = a.seg[3].mode; tb0 = a.seg[3].block0; }
+  const int rtile = bid - tb0;
+#pragma unroll
+  for (int m = 0; m < BM; m++) {
+#pragma unroll
+    for (int pass = 0; pass < NT / NTS; pass++) {
+#pragma unroll
+      for (int n = 0; n < NTS; n++)
+#pragma unroll
+        for (int e = 0; e < 4; e++) red[warp][n * 4 + e][lane] = acc[m][pass * NTS + n][e];
+      __syncthreads();
+      for (int idx = threadIdx.x; idx < NTS * 4 * 32; idx += NW * 32) {
+        const int e = idx >> 5, l = idx & 31;
+        float v = 0.f;
+#pragma unroll
+        for (int w = 0; w < NW; w++) v += red[w][e][l];
+        const int n = pass * NTS + (e >> 2), ei = e & 3, lg = l >> 2, lt = l & 3;
+        const int row = (rtile + m) * 16 + lg + (ei >> 1) * 8;
+        const int col = n * 8 + lt * 2 + (ei & 1);
+        if (col < a.R) { float* o = out + (size_t)col * ldo + row; if (mode == 0) *o = v; else *o += v; }
+      }
+      __syncthreads();
+    }
+  }
+}
