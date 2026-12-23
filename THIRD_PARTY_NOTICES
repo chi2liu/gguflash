@@ -12,7 +12,7 @@ IQ4_NL, IQ3_S and the other formats listed in docs/models.md) are those defined
 by ggml. The tools under dev/ use a llama.cpp `llama-server` as an external
 program (reference tokens, tokenizer / chat-template sidecar). The pip wheel
 bundles a CPU-only, unmodified build of llama.cpp's `llama-server` (commit
-f5100a8) as gguflash/bin/llama-server, the tokenizer / chat-template sidecar
+5c9cd37) as gguflash/bin/llama-server, the tokenizer / chat-template sidecar
 of the server. It is covered by the MIT license below and includes code from
 the libraries vendored by llama.cpp: cpp-httplib (MIT, Copyright (c) 2017
 yhirose), nlohmann/json (MIT, Copyright (c) 2013-2025 Niels Lohmann),
@@ -56,10 +56,11 @@ repositories, whose license and model card apply:
   z-lab/Qwen3-8B-DFlash-b16           MIT       (DFlash: https://github.com/z-lab/dflash)
   incoai/Qwen3.8-27B-DFlash2          Apache-2.0
   incoai/Qwen3.6-35B-A3B-DFlash2      Apache-2.0
+  meta-models/Muse-Glimmer-1.5-30B-assistant  Apache-2.0
 
 See each repository's LICENSE and README for the exact terms and citation.
 
 Target models
 
-The Qwen3, Qwen3.8 and Qwen3.6 model weights (and their GGUF conversions) are
+The Qwen3, Qwen3.8, Qwen3.6 and Muse-Glimmer model weights (and their GGUF conversions) are
 not distributed with GGUFlash and keep the licenses of their publishers.

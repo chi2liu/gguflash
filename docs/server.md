@@ -23,7 +23,7 @@ Serving a model whose GGUF is not supported by that sidecar's llama.cpp build is
 | `serve_options.py` | command line |
 | `runtime.py` | start-up, signals, shutdown |
 | `common.py` | stop token ids per family, logging |
-| `images.py` | image parts: loading, EXIF, resize to multiples of 32, raw RGB for the engine (needs Pillow) |
+| `images.py` | image parts: loading, EXIF, resize to multiples of 32 (Qwen) or 28 (Muse), raw RGB for the engine (needs Pillow) |
 
 ## Options
 
@@ -31,7 +31,7 @@ Serving a model whose GGUF is not supported by that sidecar's llama.cpp build is
 |---|---|---|
 | `--model FILE.gguf` | required | target model |
 | `--draft DIR` | required | exported draft (`install/export_draft.py`, or downloaded and exported automatically by `install serve --draft auto`) |
-| `--family 8\|27\|36` | detected | |
+| `--family 8\|27\|36\|muse` | detected | |
 | `--engine PATH` | `$GGUFLASH_BIN`, else `gguflash` (the launcher passes the build it chose) | engine binary |
 | `--llama-server PATH` | `$LLAMA_SERVER`, else the bundled one (pip install), else `llama-server` | tokenizer sidecar |
 | `--host`, `--port` | `127.0.0.1`, `8000` | listen address |
@@ -39,8 +39,8 @@ Serving a model whose GGUF is not supported by that sidecar's llama.cpp build is
 | `--cache-mb N` | 6144 | prefix-cache budget (multi-turn chats do not re-prefill) |
 | `--gpu I` | `$CUDA_VISIBLE_DEVICES` or 0 | |
 | `--default-temperature T` | 0.7 | used when a request has none |
-| `--lanes N\|auto` | 0 | concurrent requests batched with speculation (auto: 8B 2, 27B 4, 35B-A3B 3 lanes); further requests wait |
-| `--mmproj FILE`, `--max-image-pixels N`, `--image-root DIR` | off, 1,048,576, none | image input (qwen35 / qwen35moe) |
+| `--lanes N\|auto` | 0 | concurrent requests batched with speculation (auto: 8B 2, 27B 4, 35B-A3B 3, Muse-30B 4 lanes); further requests wait |
+| `--mmproj FILE`, `--max-image-pixels N`, `--image-root DIR` | off, 1,048,576, none | image input (qwen35 / qwen35moe / muse) |
 | `--engine-arg X` | | extra engine flag (repeatable), e.g. `--engine-arg=--kv --engine-arg=q8` |
 | `--served-model-name NAME` | file name | |
 
@@ -48,7 +48,7 @@ Serving a model whose GGUF is not supported by that sidecar's llama.cpp build is
 
 | feature | state |
 |---|---|
-| `/v1/chat/completions`, `/v1/completions`, `/v1/models`, `/health` | available for all three families |
+| `/v1/chat/completions`, `/v1/completions`, `/v1/models`, `/health` | available for all four families |
 | streaming, tool calls (incremental, `tool_choice`), `reasoning_content`, thinking off, stop strings, seed, usage with cached tokens, cancel on disconnect | available |
 | prefix cache | available |
 | `--api-key`, CORS allow-list, `--host unix:PATH` | not available: keep the server on `127.0.0.1` or behind an authenticating proxy |
@@ -56,7 +56,7 @@ Serving a model whose GGUF is not supported by that sidecar's llama.cpp build is
 | concurrent requests (`--lanes`) | available |
 | serving without a draft, in-engine tokenizer, `/metrics`, graceful drain, `logprobs`, `n > 1` | not available |
 | `gguflash serve --model OWNER/REPO:VARIANT` auto-download | available (`install/hub.py`; checked with the pip wheel, see [validate.md](validate.md#pip-wheel)); a cached repo id resolves offline |
-| image input (`image_url`, `--mmproj`) | available for qwen35 and qwen35moe (not with `--lanes`) |
+| image input (`image_url`, `--mmproj`) | available for qwen35, qwen35moe and muse (not with `--lanes`) |
 | KV options (`--engine-arg=--kv --engine-arg=q8`, `--engine-arg=--kv-paged`) | available |
 
 One process serves one GPU. For several GPUs run one process per device (`CUDA_VISIBLE_DEVICES=i`, different ports) behind a load balancer.

@@ -31,7 +31,34 @@ static void gemv(int R, const int8_t* xB, const float2* xsc, int K, std::vector<
   int blk = 0;
   for (size_t i = 0; i < segs.size(); i++) { segs[i].block0 = blk; blk += segs[i].N / 16; a.seg[i] = segs[i]; }
   const int nw = (K >= 8192) ? g_nw_deep : g_nw;   // K-split width depends on K only, never on R: row results are independent of batch shape
-  if (nw == 16) {
+  bool all_q4k = !segs.empty(), all_q80 = !segs.empty(), div32 = true;
+  for (const auto& sg : segs) { all_q4k &= (sg.fmt == F_Q4K); all_q80 &= (sg.fmt == F_Q80); div32 &= ((sg.N & 31) == 0); }
+  const bool bm2 = div32 && (R > 8) && (blk >= 256);
+  if (all_q4k) {
+    if (nw == 16) {
+      if (R <= 8) launch(gemv_q4k<1, 16, 1>, blk, 512, st, a);
+      else if (R <= 16) { if (bm2) launch(gemv_q4k<2, 16, 2>, blk / 2, 512, st, a); else launch(gemv_q4k<2, 16, 1>, blk, 512, st, a); }
+      else if (R <= 32) { if (bm2) launch(gemv_q4k<4, 16, 2>, blk / 2, 512, st, a); else launch(gemv_q4k<4, 16, 1>, blk, 512, st, a); }
+      else launch(gemv_q4k<8, 16, 1>, blk, 512, st, a);
+    } else {
+      if (R <= 8) launch(gemv_q4k<1, 8, 1>, blk, 256, st, a);
+      else if (R <= 16) { if (bm2) launch(gemv_q4k<2, 8, 2>, blk / 2, 256, st, a); else launch(gemv_q4k<2, 8, 1>, blk, 256, st, a); }
+      else if (R <= 32) { if (bm2) launch(gemv_q4k<4, 8, 2>, blk / 2, 256, st, a); else launch(gemv_q4k<4, 8, 1>, blk, 256, st, a); }
+      else { if (bm2) launch(gemv_q4k<8, 8, 2>, blk / 2, 256, st, a); else launch(gemv_q4k<8, 8, 1>, blk, 256, st, a); }
+    }
+  } else if (all_q80) {
+    if (nw == 16) {
+      if (R <= 8) launch(gemv_q80<1, 16, 1>, blk, 512, st, a);
+      else if (R <= 16) { if (bm2) launch(gemv_q80<2, 16, 2>, blk / 2, 512, st, a); else launch(gemv_q80<2, 16, 1>, blk, 512, st, a); }
+      else if (R <= 32) { if (bm2) launch(gemv_q80<4, 16, 2>, blk / 2, 512, st, a); else launch(gemv_q80<4, 16, 1>, blk, 512, st, a); }
+      else { if (bm2) launch(gemv_q80<8, 16, 2>, blk / 2, 512, st, a); else launch(gemv_q80<8, 16, 1>, blk, 512, st, a); }
+    } else {
+      if (R <= 8) launch(gemv_q80<1, 8, 1>, blk, 256, st, a);
+      else if (R <= 16) { if (bm2) launch(gemv_q80<2, 8, 2>, blk / 2, 256, st, a); else launch(gemv_q80<2, 8, 1>, blk, 256, st, a); }
+      else if (R <= 32) { if (bm2) launch(gemv_q80<4, 8, 2>, blk / 2, 256, st, a); else launch(gemv_q80<4, 8, 1>, blk, 256, st, a); }
+      else { if (bm2) launch(gemv_q80<8, 8, 2>, blk / 2, 256, st, a); else launch(gemv_q80<8, 8, 1>, blk, 256, st, a); }
+    }
+  } else if (nw == 16) {
     if (R <= 8) launch(gemv_mma<1, 16>, blk, 512, st, a); else if (R <= 16) launch(gemv_mma<2, 16>, blk, 512, st, a);
     else if (R <= 32) launch(gemv_mma<4, 16>, blk, 512, st, a); else launch(gemv_mma<8, 16>, blk, 512, st, a);
   } else {

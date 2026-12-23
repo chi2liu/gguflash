@@ -17,8 +17,8 @@ FONT = ('DejaVu Sans, Verdana, Segoe UI, system-ui, -apple-system, '
 MARK, MARK_SIZE, MARK_X, MARK_Y = "GGUFlash", 166, 96, 240
 RULE_Y, TAG_Y, STAT_Y, SUB_Y = 272, 332, 384, 428
 TAG = "Lossless speculative decoding for quantized GGUF models"
-STAT = "3.0\u20136.2\u00d7 faster than llama.cpp \u2014 byte-identical output"
-SUB = "One engine for Qwen3-8B, Qwen3.8-27B and Qwen3.6-35B-A3B"
+STAT = "3.0\u20137.7\u00d7 faster than llama.cpp \u2014 byte-identical output"
+SUB = "One engine for Qwen3-8B, Qwen3.8-27B, Qwen3.6-35B-A3B and Muse-Glimmer-1.5-30B"
 DIAG_TOP, DIAG_BOT = "one verification pass", "4 of 8 drafted tokens accepted per pass"
 CELLS, CELL_W, CELL_H, CELL_GAP, CELL_ACC, CELL_X, CELL_Y = 8, 46, 62, 12, 4, 1062, 180
 

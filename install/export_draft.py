@@ -75,14 +75,21 @@ def export(draft_dir, out_prefix, kind):
     for ext in (".bin", ".manifest"): os.replace(out_prefix + ".tmp" + ext, out_prefix + ext)      # a cache entry exists only when complete
     return L, off
 
+def has_selector(draft_dir):
+    """True when draft_dir/model.safetensors includes DFlash2 candidate_selector weights."""
+    p = os.path.join(draft_dir, "model.safetensors")
+    return os.path.isfile(p) and "candidate_selector.hidden_projection.weight" in SafeTensors(p).header
+
 def export_selector(draft_dir, out_prefix):
-    """DFlash2 candidate selector (used with GGUFLASH_SELECTOR=1): hidden projection [256, H] as fp32, predecessor / successor codebooks [V, 256] as raw bf16.
-    The engine loads it from <draft prefix>sel.bin / .manifest."""
-    sd = SafeTensors(os.path.join(draft_dir, "model.safetensors")); w = _Writer(out_prefix)
+    """DFlash2 candidate selector (used with GGUFLASH_SELECTOR=1; default on for Muse-Glimmer): hidden projection [256, H] as fp32,
+    predecessor / successor codebooks [V, 256] as raw bf16. The engine loads it from <draft prefix>sel.bin / .manifest."""
+    sd = SafeTensors(os.path.join(draft_dir, "model.safetensors")); w = _Writer(out_prefix + ".tmp")
     W = sd.f32("candidate_selector.hidden_projection.weight"); w.put("hidden_projection", "v", W.shape[0], W.shape[1], np.ascontiguousarray(W).tobytes())
     for n in ["predecessor_codebook", "successor_codebook"]:
         t = sd.bf16("candidate_selector." + n); w.put(n, "raw", t.shape[0], t.shape[1], t.tobytes())
-    return w.close()
+    off = w.close()
+    for ext in (".bin", ".manifest"): os.replace(out_prefix + ".tmp" + ext, out_prefix + ext)
+    return off
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

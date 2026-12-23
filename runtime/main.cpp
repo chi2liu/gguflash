@@ -10,6 +10,7 @@
 int gf_run_qwen3(int argc, char** argv);
 int gf_run_qwen35(int argc, char** argv);
 int gf_run_qwen35moe(int argc, char** argv);
+int gf_run_muse_glimmer(int argc, char** argv);
 
 // minimal GGUF key/value scanner (only needs to find a string value)
 namespace {
@@ -62,6 +63,7 @@ int main(int argc, char** argv) {
   if (fam == "qwen3") return gf_run_qwen3(argc, argv);
   if (fam == "qwen35") return gf_run_qwen35(argc, argv);
   if (fam == "qwen35moe") return gf_run_qwen35moe(argc, argv);
-  fprintf(stderr, "gguflash: unsupported model architecture '%s' (supported: qwen3, qwen35, qwen35moe)\n", fam.c_str());
+  if (fam == "muse-glimmer") return gf_run_muse_glimmer(argc, argv);
+  fprintf(stderr, "gguflash: unsupported model architecture '%s' (supported: qwen3, qwen35, qwen35moe, muse-glimmer)\n", fam.c_str());
   return 1;
 }

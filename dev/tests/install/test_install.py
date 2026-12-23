@@ -1,9 +1,11 @@
-"""Unit tests for the launcher helpers (no GPU, no network): GGUF header reader, family table, draft export layout name list."""
-import importlib.util, os, struct, tempfile, unittest
+"""Unit tests for the launcher and server helpers (no GPU, no network)."""
+import importlib.util, json, os, struct, tempfile, unittest
 
 from unittest import mock
 
 from install import families, gguf, gpu, hub
+from server.images import muse_resize
+from server.output import MuseOutputParser, ToolStreamer
 
 def _s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
 
@@ -17,7 +19,7 @@ def make_gguf(path, arch, hidden, blocks):
 class T(unittest.TestCase):
     def test_describe_and_family(self):
         with tempfile.TemporaryDirectory() as d:
-            for arch, hidden, fam in (("qwen3", 4096, "8"), ("qwen35", 5120, "27"), ("qwen35moe", 2048, "36")):
+            for arch, hidden, fam in (("qwen3", 4096, "8"), ("qwen35", 5120, "27"), ("qwen35moe", 2048, "36"), ("muse-glimmer", 6656, "muse")):
                 p = os.path.join(d, arch + ".gguf"); make_gguf(p, arch, hidden, 10)
                 self.assertEqual(gguf.describe(p), {"arch": arch, "embedding_length": hidden, "block_count": 10})
                 self.assertEqual(gguf.family_of(p), fam)
@@ -34,12 +36,74 @@ class T(unittest.TestCase):
             with self.assertRaises(ValueError): gguf.read_metadata(p, ["general.architecture"])
 
     def test_draft_table(self):
-        self.assertEqual({f.draft_repo for f in families.FAMILIES}, {"z-lab/Qwen3-8B-DFlash-b16", "incoai/Qwen3.8-27B-DFlash2", "incoai/Qwen3.6-35B-A3B-DFlash2"})
+        self.assertEqual(
+            {f.draft_repo for f in families.FAMILIES},
+            {"z-lab/Qwen3-8B-DFlash-b16", "incoai/Qwen3.8-27B-DFlash2", "incoai/Qwen3.6-35B-A3B-DFlash2", "meta-models/Muse-Glimmer-1.5-30B-assistant"},
+        )
 
-    def test_gguf_pick_shards(self):
+    def test_gguf_pick_shards_and_dflash_filter(self):
         pick = ["Q4_K_M/m-Q4_K_M-00002-of-00002.gguf", "Q4_K_M/m-Q4_K_M-00001-of-00002.gguf", "Q5_K_M/m-Q5_K_M-00001-of-00002.gguf"]
         self.assertEqual(sorted(hub.group(pick)), pick[1::-1])
         self.assertEqual(hub.group(["a.gguf", "b.gguf"]), ["a.gguf"])
+        fake_hf = mock.MagicMock()
+        fake_hf.list_repo_files.return_value = [
+            "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+            "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf",
+            "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+        ]
+        fake_hf.hf_hub_download.side_effect = lambda repo, f, revision=None: "/cache/" + f
+        with mock.patch.object(hub, "_hf", return_value=fake_hf):
+            self.assertEqual(hub.resolve_model("meta-models/Muse-Glimmer-1.5-30B-GGUF:INT4-Q4_K"), "/cache/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf")
+            self.assertEqual(hub.resolve_model("meta-models/Muse-Glimmer-1.5-30B-GGUF:mmproj"), "/cache/mmproj-Muse-Glimmer-1.5-30B-INT4.gguf")
+
+    def test_muse_output_parser_and_tool_streamer(self):
+        raw = (
+            " to=self<|message|>Need weather for Tokyo and count.<|eom|>"
+            "<|start|>assistant to=commentary<|message|>Checking Tokyo weather.<|eom|>"
+            '<|start|>assistant to=get_weather<|message|><atem:function_calls>\n'
+            '<atem:invoke name="get_weather">\n'
+            '<atem:parameter name="city">Tokyo</atem:parameter>\n'
+            '<atem:parameter name="days">3</atem:parameter>\n'
+            '</atem:invoke>\n</atem:function_calls><|eom|>'
+            '<|start|>assistant to=get_weather<|message|><atem:function_calls>\n'
+            '<atem:invoke name="get_weather">\n'
+            '<atem:parameter name="city">Osaka</atem:parameter>\n'
+            '</atem:invoke>\n</atem:function_calls>'
+        )
+        p = MuseOutputParser(False); ts = ToolStreamer(); r_out = []; c_out = []; streamed = {}
+        for ch in raw:                                                       # 1-char streaming stress test
+            for kind, t in p.feed(ch):
+                (r_out if kind == "reasoning" else c_out).append(t)
+            for d in ts.update(p.tool):
+                i = d["index"]
+                streamed.setdefault(i, {"name": "", "args": ""})
+                if d["function"].get("name"): streamed[i]["name"] += d["function"]["name"]
+                if d["function"].get("arguments"): streamed[i]["args"] += d["function"]["arguments"]
+        for kind, t in p.feed("", final=True):
+            (r_out if kind == "reasoning" else c_out).append(t)
+        self.assertEqual("".join(r_out), "Need weather for Tokyo and count.")
+        self.assertEqual("".join(c_out), "Checking Tokyo weather.")
+        calls = p.tool_calls()
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0]["function"]["name"], "get_weather")
+        self.assertEqual(json.loads(calls[0]["function"]["arguments"]), {"city": "Tokyo", "days": 3})
+        self.assertEqual(json.loads(calls[1]["function"]["arguments"]), {"city": "Osaka"})
+        self.assertEqual(streamed[0]["name"], "get_weather")
+        self.assertEqual(json.loads(streamed[0]["args"]), {"city": "Tokyo", "days": 3})
+        self.assertEqual(json.loads(streamed[1]["args"]), {"city": "Osaka"})
+
+        # Direct user-prefilled mode (thinking off)
+        p2 = MuseOutputParser(in_user=True)
+        segs = []
+        for ch in "Direct reply!<|eot|>": segs += p2.feed(ch)
+        segs += p2.feed("", final=True)
+        self.assertEqual("".join(t for k, t in segs if k == "content"), "Direct reply!")
+
+    def test_muse_resize(self):
+        self.assertEqual(muse_resize(280, 560, 1048576), (280, 560))
+        h, w = muse_resize(4032, 3024, 1048576)
+        self.assertEqual((h % 28, w % 28), (0, 0))
+        self.assertLessEqual((h // 28) * (w // 28), 1048576 // 784)
 
     def test_build_choice(self):
         info = lambda cuda, cc: {"error": None, "cuda": cuda, "driver": "x", "gpus": [(0, "GPU", cc, 1 << 34)]}
@@ -56,7 +120,6 @@ class T(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec("numpy"), "needs numpy")
     def test_export_layout(self):
-        import json
         import numpy as np
         from install.export_draft import SafeTensors
         with tempfile.TemporaryDirectory() as d:
@@ -69,7 +132,6 @@ class T(unittest.TestCase):
             self.assertTrue(np.allclose(st.f32("w"), w, rtol=1e-2))
 
     def test_launcher_passes_engine_flags_through(self):
-        # engine flags that are prefixes of launcher options (--mode / --model) must reach the engine untouched
         from install.launcher import _split
         a, rest = _split(["--model", "m.gguf", "--mode", "plain", "--list", "p.txt"])
         self.assertEqual(a.model, "m.gguf")

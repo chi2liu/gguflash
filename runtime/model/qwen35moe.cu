@@ -7,7 +7,7 @@ namespace gguflash { namespace {
 #include "model/qwen35moe/model.cuh"
 #include "model/qwen35moe/prefill.cuh"
 #include "model/qwen35moe/dflash2.cuh"
-#include "model/vision/tower.cuh"
+#include "model/vision/muse_tower.cuh"
 #include "engine/vision.cuh"
 #include "engine/serve_hybrid.cuh"
 #include "engine/lanes.cuh"
@@ -52,7 +52,7 @@ int run(int argc, char** argv) {
   if (kv_paged) fprintf(stderr, "paged KV: %d pages of %d positions\n", m.npages - 1, KV_PAGE);   // lanes: one slot per lane + a dummy slot for padding rows
   if (temp > 0.f) e.enable_sampling(temp, topk, topp, seed);
   PF36* pf = nullptr;
-  if (!g_mmproj.empty()) { VT = new vis::Tower(); VT->load(g_mmproj.c_str()); fprintf(stderr, "vision tower loaded (projection %d)\n", VT->proj); }
+  if (!g_mmproj.empty()) { VT = vis::load_any_tower(g_mmproj.c_str()); fprintf(stderr, "vision tower loaded (projection %d)\n", VT->proj); }
   if (!getenv("GGUFLASH_NOBIGPF")) {
     pf = new PF36(); pf->init(getenv("GGUFLASH_PFB") ? atoi(getenv("GGUFLASH_PFB")) : 4096);
     e.big_prefill = [&](const std::vector<int>& prompt, std::function<void(int, int)> on_chunk) -> int {

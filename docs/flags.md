@@ -1,8 +1,8 @@
 # Engine flags and environment switches
 
 The engine is one binary, `gguflash`. It reads `general.architecture` from the GGUF given with `-m` and runs the matching model family
-(`qwen3` = Qwen3-8B dense, `qwen35` = Qwen3.8-27B GDN hybrid, `qwen35moe` = Qwen3.6-35B-A3B MoE). `--family NAME` or `GGUFLASH_FAMILY=NAME`
-overrides the detection (the three names above). The Python launcher (`python3 -m install ...`, see [package.md](package.md)) wraps the common cases;
+(`qwen3` = Qwen3-8B dense, `qwen35` = Qwen3.8-27B GDN hybrid, `qwen35moe` = Qwen3.6-35B-A3B MoE, `muse` / `muse-glimmer` = Muse-Glimmer-1.5-30B). `--family NAME` or `GGUFLASH_FAMILY=NAME`
+overrides the detection. The Python launcher (`python3 -m install ...`, see [package.md](package.md)) wraps the common cases;
 everything below is the engine's own interface and stays stable across the launcher.
 
 ## Command-line flags
@@ -25,12 +25,12 @@ everything below is the engine's own interface and stays stable across the launc
 | `--check REF` | all | teacher-forced comparison against reference token ids (from llama.cpp): prints `CHECK agree a/b` |
 | `--temp T --top-p P --top-k K --seed S` | all | seeded sampling (default greedy). A token's sample is a function of (seed, position), so speculative output equals plain output |
 | `--mode lanes -B L` | all | speculation x batching: up to L (1..16) prompts of `--list` decoded at once, each as a speculative lane; every lane's output equals the prompt decoded alone |
-| `--lanes N\|auto` | all (`--mode serve`) | serve concurrent requests as lanes (auto = measured cap: qwen3 2, qwen35 4, qwen35moe 3); requests beyond the lanes wait |
+| `--lanes N\|auto` | all (`--mode serve`) | serve concurrent requests as lanes (auto = measured cap: qwen3 2, qwen35 4, qwen35moe 3, muse 4); requests beyond the lanes wait |
 | `--kv f16\|q8` | all | target KV format: fp16 (default) or int8 codes + one fp32 scale per (kv head, position); the draft's KV stays fp16 |
 | `--kv-paged`, `--kv-pool-mb N` | all | paged target KV cache (pages of 32 positions shared by all slots); pool size in MiB (default: as many pages as the contiguous cache) |
-| `--mmproj FILE` | qwen35, qwen35moe | vision projector GGUF (F16 mmproj of the model's repository): enables image input (CLI `--image`, serve `GENV`) |
-| `--image H W FILE` | qwen35, qwen35moe | an image as raw uint8 RGB (H, W multiples of 32); the `--ids` prompt holds one `<\|image_pad\|>` per image token ((H/32)*(W/32)); repeatable |
-| `--mode vcheck`, `--mode vembed` | qwen35, qwen35moe | teacher-forced check of an image prompt against reference tokens; dump the image embeddings (tower check) |
+| `--mmproj FILE` | qwen35, qwen35moe, muse | vision projector GGUF (`mmproj` of the model's repository): enables image input (CLI `--image`, serve `GENV`) |
+| `--image H W FILE` | qwen35, qwen35moe, muse | an image as raw uint8 RGB (H, W multiples of 32 for Qwen, 28 for Muse); the `--ids` prompt holds one image placeholder token per merged patch; repeatable |
+| `--mode vcheck`, `--mode vembed` | qwen35, qwen35moe, muse | teacher-forced check of an image prompt against reference tokens; dump the image embeddings (tower check) |
 | `--ngmax N` | qwen35, qwen35moe | longest n-gram lookup draft |
 | `--draft N`, `--dfng N`, `--wide X`, `-k N`, `--ngmin N`, `--ngmax N`, `--kmax N`, `--cd X`, `--cv X` | qwen3 | tuning of the 8B speculation policy (draft length, n-gram lookup, adaptive thresholds); defaults are the benchmarked ones |
 
@@ -46,11 +46,11 @@ All switches carry the `GGUFLASH_` prefix. Before the consolidation they had no 
 | `GGUFLASH_LANE_COST=r:ms,...`, `GGUFLASH_LANE_OVH=o0,o1` | all (lanes) | pass-cost table and per-cycle / per-lane overhead of the row policy (defaults: H100 measurements per family) |
 | `GGUFLASH_LANE_KMAX=k`, `GGUFLASH_LANE_EQUAL=1` | all (lanes) | at most k drafts per lane; equal row split instead of acceptance-weighted |
 | `GGUFLASH_LANE_REF=prefix`, `GGUFLASH_LANE_TRACE=1`, `GGUFLASH_LANE_BENCHROWS=1`, `GGUFLASH_LANE_NOCTX=1` | all (lanes) | byte-compare each output with `prefix.<i>`; trace; pass cost vs rows; ablation |
-| `GGUFLASH_SELECTOR=1` | qwen35, qwen35moe | draft chain from the DFlash2 candidate selector instead of the argmax chain (needs `<draft prefix>sel.{bin,manifest}`, `install/export_draft.py --kind selector`); output unchanged, more tokens per cycle |
+| `GGUFLASH_SELECTOR=1\|0` | qwen35, qwen35moe, muse | draft chain from the DFlash2 candidate selector instead of argmax (needs `<draft prefix>sel.{bin,manifest}`); enabled by default on `muse` when present (`GGUFLASH_SELECTOR=0` disables), opt-in (`=1`) on `qwen35` / `qwen35moe` |
 | `GGUFLASH_VIS_ROPE_VARIANT=k` | qwen35, qwen35moe | diagnostics of the image M-RoPE layout (0 real layout; 1 h/w swapped; 2 no position compaction; 3 sequential temporal position) |
 | `GGUFLASH_HF_QUANT=q8\|q4km` | qwen3 | `-m <Hugging Face checkpoint dir>`: quantize BF16/F16/F32 weights on load (q8: Q8_0 + Q6_K embedding; q4km: the Q4_K_M recipe of llama-quantize) |
 | `GGUFLASH_HF_COMPARE=gguf`, `GGUFLASH_HF_COMPARE_ONLY=1`, `GGUFLASH_KLDUMP=file` | qwen3 | compare the on-load quantization with a GGUF tensor by tensor; dump the logits of `--check` positions |
-| `GGUFLASH_VERIFY=1` | qwen35, qwen35moe | `--mode batch`: also run every row on its own and print `VERIFY OK` when all rows match bit for bit |
+| `GGUFLASH_VERIFY=1` | qwen35, qwen35moe, muse | `--mode batch`: also run every row on its own and print `VERIFY OK` when all rows match bit for bit |
 | `GGUFLASH_NOPDL=1` | all | disable programmatic dependent launch (diagnostics) |
 | `GGUFLASH_PDLMASK=bits` | qwen3 | enable PDL only for the kernel classes whose bit is set |
 | `GGUFLASH_NW=n`, `GGUFLASH_NWD=n` | qwen3 (NW also qwen35moe) | warps per CTA of the GEMV (shallow / deep layers) |

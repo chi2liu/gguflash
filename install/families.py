@@ -14,9 +14,10 @@ class Family:
     default_target: str # suggested GGUF repo:variant
 
 FAMILIES = [
-    Family("8",  "qwen3",     4096, "Qwen3-8B",        "z-lab/Qwen3-8B-DFlash-b16",        "dflash",  "MIT",        "unsloth/Qwen3-8B-GGUF:Q4_K_M"),
-    Family("27", "qwen35",    5120, "Qwen3.8-27B",     "incoai/Qwen3.8-27B-DFlash2",       "dflash2", "Apache-2.0", "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M"),
-    Family("36", "qwen35moe", 2048, "Qwen3.6-35B-A3B", "incoai/Qwen3.6-35B-A3B-DFlash2",   "dflash2", "Apache-2.0", "unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_M"),
+    Family("8",    "qwen3",        4096, "Qwen3-8B",            "z-lab/Qwen3-8B-DFlash-b16",                "dflash",  "MIT",        "unsloth/Qwen3-8B-GGUF:Q4_K_M"),
+    Family("27",   "qwen35",       5120, "Qwen3.8-27B",         "incoai/Qwen3.8-27B-DFlash2",               "dflash2", "Apache-2.0", "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M"),
+    Family("36",   "qwen35moe",    2048, "Qwen3.6-35B-A3B",     "incoai/Qwen3.6-35B-A3B-DFlash2",           "dflash2", "Apache-2.0", "unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_M"),
+    Family("muse", "muse-glimmer", 6656, "Muse-Glimmer-1.5-30B", "meta-models/Muse-Glimmer-1.5-30B-assistant", "dflash2", "Apache-2.0", "meta-models/Muse-Glimmer-1.5-30B-GGUF:INT4-Q4_K"),
 ]
 
 def lookup(arch, hidden):

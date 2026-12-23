@@ -259,3 +259,34 @@ __global__ void argmax2(const Best* pb, int nb, int* out, Ctl* ctl, int* hist, i
 }
 
 
+
+template <int NW, int GPW>
+__global__ void __launch_bounds__(NW * 32) rmsnorm_quant_n(const float* x, const float* w, int8_t* xB, float2* xsc, float eps) {
+  pdl_trigger(); pdl_wait();
+  constexpr int K = NW * GPW * 32, NG = K / 32;
+  const int r = blockIdx.x, warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+  const float* xr = x + (size_t)r * K;
+  float v[GPW], wv[GPW]; float ss = 0.f;
+#pragma unroll
+  for (int i = 0; i < GPW; i++) {
+    int gi = warp * GPW + i;
+    v[i] = xr[gi * 32 + lane]; wv[i] = w[gi * 32 + lane]; ss += v[i] * v[i];
+  }
+  ss = warp_sum(ss);
+  __shared__ float red[32];
+  if (lane == 0) red[warp] = ss;
+  __syncthreads();
+  float tot = warp_sum(lane < NW ? red[lane] : 0.f);
+  float rs = rsqrtf(tot / K + eps);
+#pragma unroll
+  for (int i = 0; i < GPW; i++) quant_store(v[i] * rs * wv[i], r, warp * GPW + i, NG, xB, xsc, lane);
+}
+
+__global__ void __launch_bounds__(256) scale_softcap_logits(float* lg, size_t n, float scale, float cap) {
+  pdl_trigger(); pdl_wait();
+  const size_t idx = (size_t)blockIdx.x * 256 + threadIdx.x;
+  if (idx >= n) return;
+  float v = lg[idx] * scale;
+  if (cap > 0.f) v = cap * tanhf(v / cap);
+  lg[idx] = v;
+}

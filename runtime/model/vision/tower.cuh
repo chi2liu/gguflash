@@ -5,6 +5,13 @@
 //   -> 27 pre-LN blocks (qkv+bias, 2D rotary, full attention, out-projection, tanh-GELU FFN) -> post LN -> 2x2 merge MLP -> [n/4, projection_dim] float32.
 // Attention is fp32 on CUDA cores (one thread per query, online softmax), GEMMs are cuBLAS fp16 with fp32 accumulation.
 namespace vis {
+struct TowerBase {
+  int proj = 0, factor = 32, pad_id = 248056;
+  bool mrope = true, raw_u8 = false;
+  virtual ~TowerBase() = default;
+  virtual int encode_f32(const float* pixd, int H, int W, float* out, cudaStream_t st) { (void)pixd; (void)H; (void)W; (void)out; (void)st; return 0; }
+  virtual int encode_u8(const uint8_t* pixd, int H, int W, int ch, int cw, int frames, int pool, float* out, cudaStream_t st) { (void)pixd; (void)H; (void)W; (void)ch; (void)cw; (void)frames; (void)pool; (void)out; (void)st; return 0; }
+};
 static constexpr int D = 1152, NH = 16, HD = 72, FF = 4304, NL = 27, PS = 16, MG = 2, PT = 48;   // width, heads, head dim, ffn, layers, patch, merge, table side
 
 // one block per token: A[t, k] (k = ch*256 + ky*16 + kx) in merge-window token order
@@ -92,8 +99,8 @@ __global__ void bias_out(const float* T, const float* bias, float* out, int cols
 }
 
 struct Blk { half *qkv_w, *out_w, *up_w, *down_w; float *qkv_b, *out_b, *up_b, *down_b, *ln1_w, *ln1_b, *ln2_w, *ln2_b; };
-struct Tower {
-  int proj = 0; std::vector<Blk> L; half *pe_w = nullptr, *mm0_w = nullptr, *mm2_w = nullptr; float *pe_b = nullptr, *pos = nullptr, *post_w = nullptr, *post_b = nullptr, *mm0_b = nullptr, *mm2_b = nullptr;
+struct Tower : TowerBase {
+  std::vector<Blk> L; half *pe_w = nullptr, *mm0_w = nullptr, *mm2_w = nullptr; float *pe_b = nullptr, *pos = nullptr, *post_w = nullptr, *post_b = nullptr, *mm0_b = nullptr, *mm2_b = nullptr;
   cublasHandle_t cb = nullptr;
   // scratch (sized for the largest image seen)
   size_t cap_n = 0; float *X = nullptr, *T = nullptr, *Q = nullptr, *K = nullptr, *V = nullptr; half *Hh = nullptr, *Ah = nullptr; float* pix = nullptr; size_t cap_pix = 0;
@@ -142,6 +149,7 @@ struct Tower {
     CB(cublasGemmEx(cb, CUBLAS_OP_T, CUBLAS_OP_N, N, R, K, &one, W, CUDA_R_16F, K, A, CUDA_R_16F, K, &zero, Y, CUDA_R_32F, N, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP));
   }
   // pixels: device float [3,H,W] normalised; out: device float [(H/32)*(W/32), proj]. Returns the number of output tokens.
+  int encode_f32(const float* pixd, int H, int W, float* out, cudaStream_t st) override { return encode(pixd, H, W, out, st); }
   int encode(const float* pixd, int H, int W, float* out, cudaStream_t st) {
     if (H % 32 || W % 32) { fprintf(stderr, "vision: image sides must be multiples of 32\n"); exit(1); }
     const int gy = H / PS, gx = W / PS, mx = gx / MG, n = gy * gx; reserve(n);

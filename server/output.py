@@ -3,6 +3,7 @@
 import json, re, uuid
 
 THINK_O, THINK_C, TOOL_O, TOOL_C = "<think>", "</think>", "<tool_call>", "</tool_call>"
+MUSE_MSG, MUSE_EOM, MUSE_EOT, MUSE_END, ATEM_O = "<|message|>", "<|eom|>", "<|eot|>", "<|end_of_text|>", "<atem:function_calls>"
 def holdback(buf, tag):
     """length of the longest suffix of buf that is a proper prefix of tag (text that might still become the tag)"""
     for k in range(min(len(tag) - 1, len(buf)), 0, -1):
@@ -65,10 +66,85 @@ class OutputParser:
         return calls
 
 
+class MuseOutputParser:
+    """Splits Muse-Glimmer multi-frame output (`to=self`, `to=commentary`, `to=user`, `to=<tool>`) into reasoning / content / tool calls."""
+    def __init__(self, in_user=False):
+        self.mode = "content" if in_user else "header"
+        self.buf = ""; self.tool = ""; self.has_content = False; self.has_reasoning = False; self.in_tool = False
+    def feed(self, text, final=False):
+        out = []; self.buf += text
+        while self.buf:
+            if self.mode == "done":
+                self.buf = ""; break
+            if self.mode == "header":
+                i = self.buf.find(MUSE_MSG)
+                if i < 0:
+                    if final:
+                        h = self.buf
+                        if not (h.lstrip().startswith(("to=", "<|start|>")) or "<|" in h):
+                            out.append(("content", h))
+                        self.buf = ""
+                    break
+                hdr = self.buf[:i]; self.buf = self.buf[i + len(MUSE_MSG):]
+                h = hdr.strip()
+                if h.startswith("<|start|>"):
+                    h = h[len("<|start|>"):].strip()
+                    if h.startswith("assistant"): h = h[len("assistant"):].strip()
+                if h.startswith("to=self"):
+                    if self.has_reasoning: out.append(("reasoning", "\n\n"))
+                    self.mode = "reasoning"; self.in_tool = False
+                elif h == "" or h.startswith(("to=user", "to=commentary")):
+                    if self.has_content: out.append(("content", "\n\n"))
+                    self.mode = "content"; self.in_tool = False
+                else:
+                    self.mode = "tool"; self.in_tool = True
+                continue
+            tags = [MUSE_EOM, MUSE_EOT, MUSE_END] + ([ATEM_O] if self.mode == "content" else [])
+            hits = [(self.buf.find(t), t) for t in tags if t in self.buf]
+            if hits:
+                idx, tag = min(hits, key=lambda x: x[0])
+                chunk = self.buf[:idx]
+                if tag == ATEM_O:
+                    if chunk: out.append(("content", chunk)); self.has_content = True
+                    self.buf = self.buf[idx:]; self.mode = "tool"; self.in_tool = True; continue
+                self.buf = self.buf[idx + len(tag):]
+                if chunk:
+                    if self.mode == "tool": self.tool += chunk + "\n"
+                    else:
+                        out.append((self.mode, chunk))
+                        if self.mode == "content": self.has_content = True
+                        elif self.mode == "reasoning": self.has_reasoning = True
+                self.mode = "header" if tag == MUSE_EOM else "done"
+                continue
+            k = 0 if final else max(holdback(self.buf, t) for t in tags)
+            if len(self.buf) > k:
+                chunk = self.buf[:len(self.buf) - k]; self.buf = self.buf[len(self.buf) - k:]
+                if self.mode == "tool": self.tool += chunk
+                else:
+                    out.append((self.mode, chunk))
+                    if self.mode == "content": self.has_content = True
+                    elif self.mode == "reasoning": self.has_reasoning = True
+            break
+        return out
+    def tool_calls(self):
+        calls = []
+        for m in re.finditer(r'<atem:invoke\s+name="([^"]+)">(.*?)(?:</atem:invoke>|$)', self.tool, re.S):
+            name = m.group(1).strip()
+            if not name: continue
+            args = {}
+            for pm in re.finditer(r'<atem:parameter\s+name="([^"]+)">(.*?)</atem:parameter>', m.group(2), re.S):
+                v = pm.group(2)
+                try: args[pm.group(1).strip()] = json.loads(v)
+                except Exception: args[pm.group(1).strip()] = v
+            calls.append({"id": "call_" + uuid.uuid4().hex[:24], "type": "function", "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}})
+        return calls
+
+
 class ToolStreamer:
-    """Turns the growing text after <tool_call> into OpenAI streaming deltas: the name first, then the arguments as they appear.
+    """Turns the growing tool text into OpenAI streaming deltas: the name first, then the arguments as they appear.
     Qwen3 form  <tool_call>{"name": ..., "arguments": {...}}</tool_call>  : the argument object is streamed as text (character by character).
-    Qwen3.5+ form  <tool_call><function=NAME><parameter=K>V</parameter>...</function></tool_call> : the JSON object is built parameter by parameter (a parameter is sent when complete)."""
+    Qwen3.5+ form  <tool_call><function=NAME><parameter=K>V</parameter>...</function></tool_call> : the JSON object is built parameter by parameter.
+    Muse-Glimmer form  <atem:function_calls><atem:invoke name="NAME"><atem:parameter name="K">V</atem:parameter>...</atem:invoke></atem:function_calls>."""
     def __init__(self): self.sent_name = {}; self.sent_args = {}; self.ids = {}; self.emitted = False
     @staticmethod
     def _json_value_extent(r):
@@ -98,6 +174,24 @@ class ToolStreamer:
         return len(r), False
     def update(self, tool_text, final=False):
         deltas = []
+        if "<atem:invoke" in tool_text:
+            for idx, seg in enumerate(tool_text.split("<atem:invoke")[1:]):
+                m = re.match(r'\s+name="([^"]+)">', seg)
+                if m is None: continue
+                name = m.group(1).strip(); rest = seg[m.end():]; items = []
+                for pm in re.finditer(r'<atem:parameter\s+name="([^"]+)">(.*?)</atem:parameter>', rest, re.S):
+                    v = pm.group(2)
+                    try: val = json.loads(v)
+                    except Exception: val = v
+                    items.append(json.dumps(pm.group(1).strip(), ensure_ascii=False) + ": " + json.dumps(val, ensure_ascii=False))
+                fclosed = "</atem:invoke>" in rest
+                args = "{" + ", ".join(items) + ("}" if fclosed else "")
+                if idx not in self.sent_name:
+                    self.ids[idx] = "call_" + uuid.uuid4().hex[:24]; self.sent_name[idx] = name; self.sent_args[idx] = ""
+                    deltas.append({"index": idx, "id": self.ids[idx], "type": "function", "function": {"name": name, "arguments": ""}}); self.emitted = True
+                if len(args) > len(self.sent_args[idx]) and args.startswith(self.sent_args[idx]):
+                    deltas.append({"index": idx, "function": {"arguments": args[len(self.sent_args[idx]):]}}); self.sent_args[idx] = args; self.emitted = True
+            return deltas
         segs = tool_text.split(TOOL_O)[1:]
         for idx, seg in enumerate(segs):
             closed = TOOL_C in seg; body = seg.split(TOOL_C)[0].lstrip("\n")

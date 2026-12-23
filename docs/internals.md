@@ -7,7 +7,7 @@ what keeps this true release after release see [validate.md](validate.md).
 
 ```
 runtime/
-  main.cpp                  dispatcher: reads general.architecture from the GGUF, calls gf_run_qwen3 / gf_run_qwen35 / gf_run_qwen35moe
+  main.cpp                  dispatcher: reads general.architecture from the GGUF, calls gf_run_qwen3 / gf_run_qwen35 / gf_run_qwen35moe / gf_run_muse
   engine/                   host-side machinery shared by every family
     gguf.cuh                GGUF reader, tensor repack into the planar lane-ordered layout (the weights are uploaded once, already in MMA-fragment order)
     launch.cuh              kernel launch with PDL attributes, row buckets, gemv dispatch, per-family buffers
@@ -27,10 +27,12 @@ runtime/
     qwen3.cu + qwen3/       dense family: engine, DFlash draft, prefill driver, self tests, serve mode
     qwen35.cu + qwen35/     27B hybrid: dims, model, DFlash2 wrapper, prefill, serve mode
     qwen35moe.cu + qwen35moe/  35B-A3B: dims, MoE kernels (router, expert-grouped GEMV, combine), model, prefill, DFlash2 wrapper
+    muse_glimmer.cu + muse_glimmer/  Muse-30B: dims, sliding-window + full attention kernels, model, prefill, DFlash2 (16-tok) wrapper, lanes
+    vision/                 tower.cuh (Qwen3-VL M-RoPE tower), muse_tower.cuh (Muse 27-layer RoPE-2D ViT + 2x2 merger)
 ```
 
 Each family is one CUDA translation unit (`model/<family>.cu`) whose whole content sits in an anonymous namespace inside `namespace gguflash`; only
-`gf_run_<family>` is visible to the linker. That is why three families with overlapping names (`Engine`, `Model`, `launch`, ...) link into one binary without clashes.
+`gf_run_<family>` is visible to the linker. That is why four families with overlapping names (`Engine`, `Model`, `launch`, ...) link into one binary without clashes.
 
 ## A decode step
 
@@ -62,7 +64,7 @@ lanes and batching work with every combination. Paged outputs are byte-identical
 verification pass of at most 64 rows described by an `LCtl` (row -> lane, slot, position; per-lane sampling salt and, in serve mode, per-lane parameters). The attention kernels and
 the sampler are templated on the control block (`Ctl` or `LCtl`), the lane GDN kernels (`cuda/kernels/shared/qwen35_lanes.cuh`) use the same explicit-fma arithmetic as `gdn_rec`,
 and the accepted rows of each lane are folded into that lane's state slot. The row budget is chosen per cycle by maximising expected tokens per cycle time under the family's measured
-pass-cost table. Serve caps (`--lanes auto`): 2 lanes (8B), 4 (27B), 3 (35B-A3B), from the measured crossover with plain batching.
+pass-cost table. Serve caps (`--lanes auto`): 2 lanes (8B), 4 (27B), 3 (35B-A3B), 4 (Muse-30B), from the measured crossover with plain batching.
 
 ## Chunked GDN prefill
 
@@ -72,7 +74,7 @@ GEMMs, and only the chain of chunk states is sequential (one small scan kernel).
 sequential explicit-fma kernels; speculative output therefore still equals plain output. The prefill itself is not bit-identical to the sequential form (fp32
 reassociation, relative error about 1e-5 of the state), which is the same class of difference as the int8-vs-fp16 prefill paths. `GGUFLASH_GDN_CHUNK=0` restores the sequential kernel.
 
-## Image input (qwen35, qwen35moe)
+## Image input (qwen35, qwen35moe, muse)
 
 `model/vision/tower.cuh` runs the vision tower (27 pre-LN blocks, width 1152, 2x2 merge into the text width). `engine/vision.cuh` builds the per-request image context:
 placeholder rows -> embedding rows, interleaved M-RoPE triples (image token (row, col) at (p0, p0 + row, p0 + col), an image consumes max(rows, cols) positions) and a
@@ -104,8 +106,8 @@ For attention layers a rejected row costs nothing (its KV slot is overwritten la
 **tape** of per-row intermediate states and the conv history; after acceptance `fold(a+1)` commits the first `a+1` rows into the persistent state
 (`gdn_fold_state`, `gdn_fold_conv`, `gdn_conv_commit`). The draft's own context (taps from the target's hidden states) is updated for the accepted rows only.
 
-DFlash (8B) drafts a 16-token block with a block-diffusion network; DFlash2 (27B, 35B) drafts 8-token blocks, with dynamic two-tap channel-group
-convolutions. Both are exported to bf16 MMA fragment order by `install/export_draft.py`. A hybrid n-gram lookup draft takes over when the text repeats.
+DFlash (8B) drafts a 16-token block with a block-diffusion network; DFlash2 drafts 8-token blocks on Qwen3.8-27B / Qwen3.6-35B-A3B and 16-token blocks on
+Muse-Glimmer-1.5-30B, with dynamic two-tap channel-group convolutions and an optional candidate selector. Both are exported to bf16 MMA fragment order by `install/export_draft.py`. A hybrid n-gram lookup draft takes over when the text repeats.
 
 ## Determinism rules
 

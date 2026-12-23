@@ -13,10 +13,11 @@ A pip install bundles the CPU llama-server; from a source checkout it is taken f
 """
 import argparse, json, os, re, signal, socket, subprocess, sys, tempfile, time, urllib.request
 
-FAM = {  # stop token ids (<|im_end|>, <|endoftext|>), append an empty think block
-    "8":  dict(stops={151645, 151643}, think=True),
-    "27": dict(stops={248046, 248044}, think=False),
-    "36": dict(stops={248046, 248044}, think=False),
+FAM = {  # stop token ids, append an empty think block
+    "8":    dict(stops={151645, 151643}, think=True),
+    "27":   dict(stops={248046, 248044}, think=False),
+    "36":   dict(stops={248046, 248044}, think=False),
+    "muse": dict(stops={200008, 200001}, think=False),
 }
 
 def post(port, path, d, timeout=600):
@@ -64,10 +65,12 @@ def main(argv=None):
                 if json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2)).get("status") == "ok": break
             except Exception: time.sleep(1)
         else: sys.exit("tokenizer server did not start")
-        text = post(port, "/apply-template", {"messages": [{"role": "user", "content": args.prompt}]})["prompt"]
-        if FAM[args.family]["think"] and "<think>" not in text: text += "<think>\n\n</think>\n\n"      # Qwen3-8B: thinking off
-        elif text.endswith("<think>\n") and not args.think: text += "\n</think>\n\n"                      # Qwen3.6/3.8 templates open a think block; close it unless --think
-        ids = post(port, "/tokenize", {"content": text, "add_special": False, "parse_special": True})["tokens"]
+        tkw = {"chat_template_kwargs": {"reasoning_effort": "high" if args.think else "low"}} if args.family == "muse" else {}
+        text = post(port, "/apply-template", {"messages": [{"role": "user", "content": args.prompt}], **tkw})["prompt"]
+        if args.family == "muse" and not args.think: text += " to=user<|message|>"
+        elif FAM[args.family]["think"] and "<think>" not in text: text += "<think>\n\n</think>\n\n"    # Qwen3-8B: thinking off
+        elif text.endswith("<think>\n") and not args.think: text += "\n</think>\n\n"                    # Qwen3.6/3.8 templates open a think block; close it unless --think
+        ids = post(port, "/tokenize", {"content": text, "add_special": args.family == "muse" and not text.startswith("<|begin_of_text|>"), "parse_special": True})["tokens"]
         tmp = tempfile.mkdtemp(prefix="demo_"); idf = os.path.join(tmp, "prompt.ids"); open(idf, "w").write("\n".join(map(str, ids)))
         print(f"prompt: {len(ids)} tokens\n")
         res = {}
@@ -76,7 +79,16 @@ def main(argv=None):
             stops = FAM[args.family]["stops"]; cut = next((i for i, t in enumerate(out) if t in stops), len(out)); out = out[:cut]
             res[name] = (out, tps, tpc, post(port, "/detokenize", {"tokens": out})["content"])
         o_p, o_s = res["plain"], res["speculative"]
-        print("=" * 30, "generated text (speculative run)", "=" * 30); print(o_s[3]); print("=" * 94)
+        disp = o_s[3]
+        if args.family == "muse" and args.think:
+            from importlib import import_module
+            top = __package__.rpartition(".")[0]
+            mp = import_module(f"{top}.server.output" if top else "server.output").MuseOutputParser(False)
+            segs = mp.feed(disp, final=True)
+            r_txt = "".join(t for k, t in segs if k == "reasoning")
+            c_txt = "".join(t for k, t in segs if k == "content")
+            disp = (f"<think>\n{r_txt}\n</think>\n\n" if r_txt else "") + c_txt
+        print("=" * 30, "generated text (speculative run)", "=" * 30); print(disp); print("=" * 94)
         print(f"plain        : {o_p[1]:7.1f} tokens/s")
         print(f"speculative  : {o_s[1]:7.1f} tokens/s  (x{o_s[1] / o_p[1]:.2f}, {o_s[2]:.2f} tokens/cycle)")
         same = o_p[0] == o_s[0]

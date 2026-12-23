@@ -20,7 +20,7 @@ REQUIRES_PYTHON = ">=3.9"
 REQUIRES = ["numpy>=1.21", "huggingface_hub>=0.24", "nvidia-cublas-cu12>=12.5"]     # 12.5: first cuBLAS with cublasGemmGroupedBatchedEx
 EXTRAS = {"cu13": ["nvidia-cublas>=13.0"], "vision": ["Pillow>=9.1"]}
 REPO_URL = "https://github.com/chi2liu/gguflash"
-SUMMARY = "Up to 6x faster than llama.cpp on the same GGUF files: lossless speculative decoding for NVIDIA GPUs, byte-identical output"
+SUMMARY = "Up to 7.7x faster than llama.cpp on the same GGUF files: lossless speculative decoding for NVIDIA GPUs, byte-identical output"
 
 def version():
     m = re.search(r'^__version__ = "([^"]+)"', open(os.path.join(ROOT, "install", "launcher.py")).read(), re.M)
@@ -47,6 +47,7 @@ def long_description(repo_url):
     raw = repo_url.replace("https://github.com/", "https://raw.githubusercontent.com/") + "/main/"
     blob = repo_url + "/blob/main/"
     md = md.replace("docs/assets/banner.svg", "docs/assets/banner.png")
+    md = re.sub(r"!\[[^\]]*\]\(docs/assets/[^)]+\.svg\)\n*", "", md)
 
     def repl(m):
         bang, text, url = m.group(1), m.group(2), m.group(3)
