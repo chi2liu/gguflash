@@ -13,17 +13,17 @@
 **GGUFlash 是面向 NVIDIA GPU 的量化 GGUF 模型推理引擎，又快又无损。** 它直接读取与 `llama.cpp` 相同的 GGUF 文件、无需转换，并用输出
 **与普通解码逐字节一致** 的投机解码突破单流解码的显存带宽瓶颈：在单张 H100 上比 `llama.cpp` 普通解码最快 **7.7 倍**。
 
-GGUFlash 直接读取 Qwen3-8B、Qwen3.8-27B、Qwen3.6-35B-A3B 和 Muse-Glimmer-1.5-30B 的 GGUF 文件，配合 DFlash / DFlash 2 块扩散草稿模型，并提供
+GGUFlash 直接读取 Qwen3-8B、Qwen3.8-27B、Qwen3.6-35B-A3B、Qwen4-35B-A3B 和 Muse-Glimmer-1.5-30B 的 GGUF 文件，配合 DFlash / DFlash 2 块扩散草稿模型，并提供
 OpenAI 兼容服务端，支持前缀缓存、图片输入与并发请求。投机解码只改变速度，不改变任何别的东西。
 
 ## 亮点
 
-- 🔥 **比 `llama.cpp` 最快快 7.7 倍，输出完全不变。** 相对 `llama.cpp` 使用同一份 DFlash / DFlash 2 草稿模型快 **1.29–1.88 倍**，
-  相对其普通解码快 **3.0–7.7 倍**。仅普通解码在 H100 上也已比 `llama.cpp` 快 1.26–1.44 倍。
-- 🎯 **投机解码逐字节一致，且每一次运行都做了校验。** 在四个模型家族共 2,880 次 H100 基准运行中，2,880 次的投机解码输出与普通解码完全相同——包括贪心与采样，
+- 🔥 **比 `llama.cpp` 最快快 7.7 倍，输出完全不变。** 相对 `llama.cpp` 使用同一份 DFlash / DFlash 2 草稿模型快 **1.29–2.11 倍**，
+  相对其普通解码快 **2.2–7.7 倍**。仅普通解码在 H100 上也已比 `llama.cpp` 快 1.26–1.44 倍。
+- 🎯 **投机解码逐字节一致，且每一次运行都做了校验。** 在五个模型家族共 3,600 次 H100 基准运行中，3,600 次的投机解码输出与普通解码完全相同——包括贪心与采样，
   以及长达 30K token 的提示。没有质量折衷，也没有近似。
-- ⚡ **高速预填充**（对比完全相同的 token 序列；Qwen3.6-35B-A3B：18–26K 对 5.1–7.9K tok/s；Qwen3.8-27B：6.2–6.7K 对 2.0–2.7K；Muse-Glimmer-1.5-30B：最高 4.1K tok/s）。
-- 🧩 **专为难以加速的模型而做。** Gated DeltaNet 混合模型、256 专家 MoE，以及滑动窗口 + 全局注意力混合架构：状态磁带与确定性验证/折叠内核让被拒绝的草稿既不需要撤销、也不需要重算。
+- ⚡ **高速预填充**（对比完全相同的 token 序列；Qwen3.6-35B-A3B：18–26K 对 5.1–7.9K tok/s；Qwen4-35B-A3B：最高 18.3K tok/s；Qwen3.8-27B：6.2–6.7K 对 2.0–2.7K；Muse-Glimmer-1.5-30B：最高 4.1K tok/s）。
+- 🧩 **专为难以加速的模型而做。** Gated DeltaNet 混合模型、逐层嵌入（PLE）+ 4 流 DSV4 超连接 + QSA 稀疏注意力、256 专家 MoE，以及滑动窗口 + 全局注意力混合架构：状态磁带与确定性验证/折叠内核让被拒绝的草稿既不需要撤销、也不需要重算。
 - 📦 **直接使用你已有的 GGUF 文件。** 支持 Q4_K、Q5_K、Q6_K、Q8_0、IQ4_XS 和 IQ4_NL，包括混合精度的 `UD-Q4_K_M` 文件，无需任何转换。
 - 🚀 **一条命令，无需编译。** `pip install gguflash` —— wheel 内已含预编译的 CUDA 引擎，cuBLAS 来自 NVIDIA 官方 wheel。
 - 🖥️ **是服务端，不只是内核。** OpenAI 兼容 API、前缀缓存、图片输入、并发投机 lane、分页与 int8 KV 缓存。
@@ -36,7 +36,7 @@ OpenAI 兼容服务端，支持前缀缓存、图片输入与并发请求。投�
 ![NVIDIA H100 归一化解码加速比](docs/assets/benchmark-speedup.svg)
 
 解码速度（token/s），**H100 发布基准**：MT-Bench / HumanEval / GSM8K 各取前 80 条提示，每条跑 3 次，生成 256 个新 token，贪心解码。
-基线为 `llama.cpp`（`-fa on -ngl 99`；Qwen 为 commit f5100a8，Muse 为 5c9cd37）及其自带的 DFlash / DFlash 2 投机解码，使用相同的草稿权重。
+基线为 `llama.cpp`（`-fa on -ngl 99`；Qwen3/3.6/3.8 为 commit f5100a8，Muse 为 5c9cd37，Qwen4 为 20dfac5）及其自带的 DFlash / DFlash 2 投机解码，使用相同的草稿权重。
 
 | 模型 | 数据集 | llama.cpp | llama.cpp + DFlash(2) | GGUFlash 普通 | GGUFlash 投机 | 相对 llama.cpp + DFlash(2) |
 |---|---|---:|---:|---:|---:|---:|
@@ -52,6 +52,9 @@ OpenAI 兼容服务端，支持前缀缓存、图片输入与并发请求。投�
 | Muse-Glimmer-1.5-30B | MT-Bench | 91.2 | 282 | 129.8 | **500** | 1.77× |
 | | HumanEval | 92.2 | 400 | 129.6 | **701** | 1.75× |
 | | GSM8K | 92.6 | 431 | 130.0 | **710** | 1.65× |
+| Qwen4-35B-A3B | MT-Bench | 169.0 | 208 | 235.4 | **377** | 1.81× |
+| | HumanEval | 168.6 | 269 | 234.6 | **567** | 2.11× |
+| | GSM8K | 169.2 | 300 | 236.2 | **551** | 1.84× |
 
 预填充（H100，单条提示，取 3 次最好成绩；两个引擎读取完全相同的 token 序列）：
 
@@ -61,6 +64,7 @@ OpenAI 兼容服务端，支持前缀缓存、图片输入与并发请求。投�
 | Qwen3.8-27B | 6.66 | 6.60 | 6.56 | 6.20 | 5.07 |
 | Qwen3.6-35B-A3B | 18.2 | 26.2 | 25.9 | 25.5 | — |
 | Muse-Glimmer-1.5-30B | 4.13 | 3.08 | 2.60 | 2.22 | 1.51 |
+| Qwen4-35B-A3B | 14.3 | 12.8 | 7.87 | 6.68 | 5.29 |
 
 单位为千 token/s。另外也在 A100 和 RTX PRO 6000 上做了测量，输出同样逐字节一致：在 A100 上，投机模式下 GGUFlash 分别比
 `llama.cpp` + DFlash(2) 快 1.63–2.04 倍（8B）、1.26–1.34 倍（27B）、1.81–1.86 倍（35B-A3B）；在 RTX PRO 6000 上为
@@ -102,6 +106,7 @@ GGUFlash 会自动为下列模型选择匹配的 DFlash 草稿模型。
 | Qwen3.8-27B | [`unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M`](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/tree/main) | [`incoai/Qwen3.8-27B-DFlash2`](https://huggingface.co/incoai/Qwen3.8-27B-DFlash2/tree/main) | [`mmproj-F16.gguf`](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/tree/main) |
 | Qwen3.6-35B-A3B | [`unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_M`](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/tree/main) | [`incoai/Qwen3.6-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen3.6-35B-A3B-DFlash2/tree/main) | [`mmproj-F16.gguf`](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/tree/main) |
 | Muse-Glimmer-1.5-30B | [`meta-models/Muse-Glimmer-1.5-30B-GGUF:INT4-Q4_K`](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/tree/main) | [`meta-models/Muse-Glimmer-1.5-30B-assistant`](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant/tree/main) | [`mmproj-Muse-Glimmer-1.5-30B-INT4.gguf`](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/tree/main) |
+| Qwen4-35B-A3B | [`unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/main) | [`incoai/Qwen4-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2/tree/main) | [`mmproj-BF16.gguf`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/main) |
 
 用 `--model OWNER/REPO:VARIANT` 选择 GGUF 变体。模型家族是从 GGUF 文件头读出的，因此这些模型的其他量化版本同样可用
 （见 [docs/models.md](docs/models.md)）。如需图片输入请加 `--mmproj`，并安装 `pip install "gguflash[vision]"`：
@@ -152,7 +157,7 @@ print(client.chat.completions.create(model="qwen", messages=[{"role": "user", "c
 | `--cache-mb` | `6144` | 前缀缓存：多轮对话不必重新预填充 |
 | `--gpu` | `0` | 每个 GPU 一个进程；可在负载均衡后端横向扩展 |
 | `--lanes` | `0` | 并发请求一起解码并各自投机（`auto`：按模型上限） |
-| `--mmproj` | 关 | 图片输入（27B、35B-A3B、Muse-30B） |
+| `--mmproj` | 关 | 图片输入（27B、35B-A3B、Qwen4-35B-A3B、Muse-30B） |
 | `--engine-arg` | | 透传引擎参数，例如 `--engine-arg=--kv --engine-arg=q8`（int8 KV）、`--engine-arg=--kv-paged` |
 
 其他命令：`gguflash run --model ... --prompt TEXT`（单条提示，普通与投机并排跑并做一致性校验）、`gguflash bench`（吞吐测试）、
@@ -167,6 +172,7 @@ print(client.chat.completions.create(model="qwen", messages=[{"role": "user", "c
 
 ## 新闻
 
+- **2026-12** —— 新增 `Qwen4-35B-A3B`（`qwen4exp`）全功能支持（20.5B 参数逐层嵌入 PLE + `<48 GiB` GPU 自动零拷贝主机映射、4 流 DSV4 超连接、30 层 GDN + 10 层 QSA 稀疏注意力、256 专家 MoE、DFlash 2 + 候选选择器、视觉编码塔、并发 lanes、分页与 int8 KV 缓存）：H100 单流解码最高 567 tok/s，达 `llama.cpp` + DFlash 2 的 2.11 倍。
 - **2026-12** —— 新增 `Muse-Glimmer-1.5-30B` 全功能支持（DFlash 2 + 候选选择器投机解码、滑动窗口 + 全局注意力、视觉编码塔、并发 lanes、分页与 int8 KV 缓存）：H100 单流解码最高 710 tok/s，达 `llama.cpp` 普通解码的 7.7 倍。
 - **2026-12** —— GGUFlash 0.1.1：`gguflash bench` / `gguflash check` 会原样把 `--mode` 等引擎参数传给引擎。
 - **2026-12** —— GGUFlash 0.1.0 发布：三个模型家族、DFlash / DFlash 2 投机解码、分页与 int8 KV 缓存、图片输入，以及 OpenAI 兼容服务端。
@@ -192,8 +198,8 @@ GGUFlash 建立在公开发布的工作之上——包括它使用的草稿权�
 
 - **Splash** —— 本项目的设计来源，Apple 芯片上的本地推理引擎。 <https://github.com/incoai/splash>
 - **DFlash**（Qwen3-8B 草稿）—— <https://github.com/z-lab/dflash> · [`z-lab/Qwen3-8B-DFlash-b16`](https://huggingface.co/z-lab/Qwen3-8B-DFlash-b16)
-- **DFlash 2**（Qwen3.8-27B、Qwen3.6-35B-A3B 与 Muse-Glimmer-1.5-30B 草稿）—— [`incoai/Qwen3.8-27B-DFlash2`](https://huggingface.co/incoai/Qwen3.8-27B-DFlash2) · [`incoai/Qwen3.6-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen3.6-35B-A3B-DFlash2) · [`meta-models/Muse-Glimmer-1.5-30B-assistant`](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant)
-- **模型** —— [Qwen3-8B](https://huggingface.co/unsloth/Qwen3-8B-GGUF) · [Qwen3.8-27B](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) · [Qwen3.6-35B-A3B](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF) · [Muse-Glimmer-1.5-30B](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF)
+- **DFlash 2**（Qwen3.8-27B、Qwen3.6-35B-A3B、Qwen4-35B-A3B 与 Muse-Glimmer-1.5-30B 草稿）—— [`incoai/Qwen3.8-27B-DFlash2`](https://huggingface.co/incoai/Qwen3.8-27B-DFlash2) · [`incoai/Qwen3.6-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen3.6-35B-A3B-DFlash2) · [`incoai/Qwen4-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2) · [`meta-models/Muse-Glimmer-1.5-30B-assistant`](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant)
+- **模型** —— [Qwen3-8B](https://huggingface.co/unsloth/Qwen3-8B-GGUF) · [Qwen3.8-27B](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) · [Qwen3.6-35B-A3B](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF) · [Qwen4-35B-A3B](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) · [Muse-Glimmer-1.5-30B](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF)
 - **基线** —— `llama.cpp`（commit f5100a8），MIT：<https://github.com/ggml-org/llama.cpp>
 
 ## 参与贡献

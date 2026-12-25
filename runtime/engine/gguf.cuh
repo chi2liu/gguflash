@@ -1,11 +1,44 @@
 #pragma once
 // ------------------------------------------------------------------ host: GGUF
-struct Tensor { std::string name; int type; std::vector<uint64_t> dims; uint64_t off; };
+struct Tensor { std::string name; int type; std::vector<uint64_t> dims; uint64_t off; int shard = 0; };
 struct Gguf {
   uint8_t* base = nullptr; size_t size = 0;
   std::map<std::string, std::string> sval; std::map<std::string, double> nval; std::map<std::string, std::vector<int>> aval;
+  std::map<std::string, std::vector<uint64_t>> uaval;
   std::map<std::string, Tensor> tensors; size_t data_start = 0;
+  std::vector<uint8_t*> bases; std::vector<size_t> sizes, data_starts;
+  const uint8_t* tdata(const Tensor& t) const {
+    return (bases.empty() ? base : bases[t.shard]) + (data_starts.empty() ? data_start : data_starts[t.shard]) + t.off;
+  }
 };
+static inline float gguf_fp16_to_f32(uint16_t h) {
+  const uint32_t s = (uint32_t)(h & 0x8000u) << 16; uint32_t e = (h >> 10) & 31u, m = h & 0x3ffu, u;
+  if (e == 0) { if (!m) u = s; else { e = 1; while (!(m & 0x400u)) { m <<= 1; e--; } m &= 0x3ffu; u = s | ((e + 112u) << 23) | (m << 13); } }
+  else if (e == 31) u = s | 0x7f800000u | (m << 13);
+  else u = s | ((e + 112u) << 23) | (m << 13);
+  float f; memcpy(&f, &u, 4); return f;
+}
+static inline float gguf_bf16_to_f32(uint16_t b) { uint32_t u = (uint32_t)b << 16; float f; memcpy(&f, &u, 4); return f; }
+static inline float f16_to_f32(uint16_t h) { return gguf_fp16_to_f32(h); }
+static inline uint16_t f32_to_f16(float f) {
+  uint32_t u; memcpy(&u, &f, 4);
+  const uint32_t sign = (u >> 16) & 0x8000u;
+  int exp = (int)((u >> 23) & 0xffu) - 127 + 15;
+  uint32_t mant = u & 0x7fffffu;
+  if (exp <= 0) {
+    if (exp < -10) return (uint16_t)sign;
+    mant |= 0x800000u;
+    const int sh = 14 - exp;
+    uint32_t h = mant >> sh;
+    if ((mant >> (sh - 1)) & 1u) { if (((mant & ((1u << (sh - 1)) - 1u)) != 0u) || (h & 1u)) h++; }
+    return (uint16_t)(sign | h);
+  }
+  if (exp >= 31) return (uint16_t)(sign | (exp == 143 && mant ? 0x7e00u : 0x7c00u));
+  uint32_t h = ((uint32_t)exp << 10) | (mant >> 13);
+  if (mant & 0x1000u) { if ((mant & 0xfffu) || (h & 1u)) h++; }
+  return (uint16_t)(sign | h);
+}
+
 struct Rd { const uint8_t* p; template <class T> T get() { T v; memcpy(&v, p, sizeof(T)); p += sizeof(T); return v; }
   std::string str() { uint64_t n = get<uint64_t>(); std::string s((const char*)p, n); p += n; return s; } };
 static void skip_val(Rd& r, uint32_t t) {
@@ -18,12 +51,12 @@ static void skip_val(Rd& r, uint32_t t) {
     case 9: { uint32_t et = r.get<uint32_t>(); uint64_t n = r.get<uint64_t>(); for (uint64_t i = 0; i < n; i++) skip_val(r, et); break; }
   }
 }
-static Gguf load_gguf(const char* path) {
-  Gguf g;
-  int fd = open(path, O_RDONLY); if (fd < 0) { perror("open"); exit(1); }
-  struct stat st; fstat(fd, &st); g.size = st.st_size;
-  g.base = (uint8_t*)mmap(nullptr, g.size, PROT_READ, MAP_PRIVATE, fd, 0);
-  Rd r{g.base};
+static void load_gguf_shard(Gguf& g, const char* path, int shard) {
+  int fd = open(path, O_RDONLY); if (fd < 0) { perror(path); exit(1); }
+  struct stat st; fstat(fd, &st); const size_t sz = st.st_size;
+  uint8_t* base = (uint8_t*)mmap(nullptr, sz, PROT_READ, MAP_PRIVATE, fd, 0);
+  close(fd);
+  Rd r{base};
   r.get<uint32_t>(); r.get<uint32_t>();
   uint64_t nt = r.get<uint64_t>(), nk = r.get<uint64_t>();
   uint64_t align = 32;
@@ -42,6 +75,10 @@ static Gguf load_gguf(const char* path) {
         std::vector<int> av(n);
         for (uint64_t j = 0; j < n; j++) av[j] = et == 7 ? (int)r.get<uint8_t>() : (int)r.get<int32_t>();
         g.aval[k] = std::move(av);
+      } else if ((et == 10 || et == 11) && n <= 4096) {
+        std::vector<uint64_t> uv(n);
+        for (uint64_t j = 0; j < n; j++) uv[j] = r.get<uint64_t>();
+        g.uaval[k] = std::move(uv);
       } else { for (uint64_t j = 0; j < n; j++) skip_val(r, et); }
     }
     else skip_val(r, t);
@@ -50,10 +87,30 @@ static Gguf load_gguf(const char* path) {
   for (uint64_t i = 0; i < nt; i++) {
     Tensor t; t.name = r.str(); uint32_t nd = r.get<uint32_t>();
     for (uint32_t d = 0; d < nd; d++) t.dims.push_back(r.get<uint64_t>());
-    t.type = r.get<uint32_t>(); t.off = r.get<uint64_t>();
+    t.type = r.get<uint32_t>(); t.off = r.get<uint64_t>(); t.shard = shard;
     g.tensors[t.name] = t;
   }
-  g.data_start = ((size_t)(r.p - g.base) + align - 1) / align * align;
+  const size_t ds = ((size_t)(r.p - base) + align - 1) / align * align;
+  g.bases.push_back(base); g.sizes.push_back(sz); g.data_starts.push_back(ds); g.size += sz;
+  if (shard == 0) { g.base = base; g.data_start = ds; }
+}
+static Gguf load_gguf(const char* path) {
+  Gguf g;
+  std::string sp(path);
+  const size_t pos = sp.rfind("-00001-of-");
+  int nsh = 1;
+  if (pos != std::string::npos && sp.size() == pos + 20 && sp.substr(pos + 15) == ".gguf") {
+    nsh = atoi(sp.substr(pos + 10, 5).c_str());
+    if (nsh < 1) nsh = 1;
+  }
+  load_gguf_shard(g, path, 0);
+  if (nsh > 1) {
+    const std::string pref = sp.substr(0, pos);
+    for (int sh = 1; sh < nsh; sh++) {
+      char suf[32]; snprintf(suf, sizeof suf, "-%05d-of-%05d.gguf", sh + 1, nsh);
+      load_gguf_shard(g, (pref + suf).c_str(), sh);
+    }
+  }
   return g;
 }
 static std::vector<size_t> g_upsz;   // sizes of every dev_upload (the MoE loader derives per-expert strides from them)
@@ -282,17 +339,30 @@ static void type_geom(int type, int& bytes, int& elems) {
     case 8: bytes = 34; elems = 32; break; case 23: bytes = 136; elems = 256; break; case 20: bytes = 18; elems = 32; break;
     case 11: bytes = 110; elems = 256; break; case 21: bytes = 110; elems = 256; break; default: bytes = 0; elems = 0; }
 }
-static Mat repack(const Gguf& g, const std::string& name) {
+static Mat repack_rows(const Gguf& g, const std::string& name, int row0, int nrows, int pad_rows = 0) {
   const Tensor& t = g.tensors.at(name);
-  const int K = (int)t.dims[0], N = (int)t.dims[1];
-  const uint8_t* src = g.base + g.data_start + t.off;
+  const int K = (int)t.dims[0], Ntot = (int)t.dims[1];
+  if (nrows < 0) nrows = Ntot - row0;
+  const int Nout = pad_rows > 0 ? pad_rows : nrows;
+  if (row0 < 0 || row0 + nrows > Ntot || Nout < nrows) { fprintf(stderr, "bad row slice %s [%d..%d)/%d pad %d\n", name.c_str(), row0, row0 + nrows, Ntot, Nout); exit(1); }
   int by, el; type_geom(t.type, by, el);
   if (!by) { fprintf(stderr, "unsupported GGUF type %d for %s\n", t.type, name.c_str()); exit(1); }
-  const size_t nblk = (size_t)N * K / el;
-  if (t.type == 20) { auto c = conv_iq4nl_to_q80(src, nblk); return repack_native(8, c.data(), N, K, name.c_str()); }
-  if (t.type == 11) { auto c = conv_q3k_to_q6k(src, nblk); return repack_native(14, c.data(), N, K, name.c_str()); }
-  if (t.type == 21) { auto c = conv_iq3s_to_q6k(src, nblk); return repack_native(14, c.data(), N, K, name.c_str()); }
-  return repack_native(t.type, src, N, K, name.c_str());
+  const size_t rbytes = (size_t)(K / el) * by;
+  const uint8_t* src = g.tdata(t) + (size_t)row0 * rbytes;
+  std::vector<uint8_t> padbuf;
+  if (Nout > nrows) {
+    padbuf.assign((size_t)Nout * rbytes, 0);
+    memcpy(padbuf.data(), src, (size_t)nrows * rbytes);
+    src = padbuf.data();
+  }
+  const size_t nblk = (size_t)Nout * (K / el);
+  if (t.type == 20) { auto c = conv_iq4nl_to_q80(src, nblk); return repack_native(8, c.data(), Nout, K, name.c_str()); }
+  if (t.type == 11) { auto c = conv_q3k_to_q6k(src, nblk); return repack_native(14, c.data(), Nout, K, name.c_str()); }
+  if (t.type == 21) { auto c = conv_iq3s_to_q6k(src, nblk); return repack_native(14, c.data(), Nout, K, name.c_str()); }
+  return repack_native(t.type, src, Nout, K, name.c_str());
+}
+static Mat repack(const Gguf& g, const std::string& name) {
+  return repack_rows(g, name, 0, -1, 0);
 }
 
 
@@ -306,11 +376,33 @@ static void dequant_half(const Mat& m, half* out, cudaStream_t st) {
     default: deq_q6k<<<grid, 32, 0, st>>>((const uint4*)m.p[0], (const uint2*)m.p[1], (const uint4*)m.p[2], (const half*)m.p[3], out, m.K, nsb); break;
   }
 }
-static float* load_f32(const Gguf& g, const std::string& name) {
+static float* deq_rows_f32(const Gguf& g, const std::string& name, int row0 = 0, int nrows = -1) {
   const Tensor& t = g.tensors.at(name);
-  if (t.type != 0) { fprintf(stderr, "expected f32 %s\n", name.c_str()); exit(1); }
-  size_t n = 1; for (auto d : t.dims) n *= d;
-  return (float*)dev_upload(g.base + g.data_start + t.off, n * 4);
+  const int K = (int)t.dims[0];
+  size_t Ntot = 1; for (size_t i = 1; i < t.dims.size(); i++) Ntot *= t.dims[i];
+  if (nrows < 0) nrows = (int)Ntot - row0;
+  const size_t n = (size_t)nrows * K;
+  const uint8_t* raw = g.tdata(t);
+  if (t.type == 0) return (float*)dev_upload(raw + (size_t)row0 * K * 4, n * 4);
+  std::vector<float> buf(n);
+  if (t.type == 1) {
+    const uint16_t* p = (const uint16_t*)raw + (size_t)row0 * K;
+    for (size_t i = 0; i < n; i++) buf[i] = gguf_fp16_to_f32(p[i]);
+  } else if (t.type == 30) {
+    const uint16_t* p = (const uint16_t*)raw + (size_t)row0 * K;
+    for (size_t i = 0; i < n; i++) buf[i] = gguf_bf16_to_f32(p[i]);
+  } else if (t.type == 8) {
+    const int nb = K / 32;
+    for (int r = 0; r < nrows; r++) for (int b = 0; b < nb; b++) {
+      const uint8_t* blk = raw + ((size_t)(row0 + r) * nb + b) * 34;
+      uint16_t dh; memcpy(&dh, blk, 2); const float d = gguf_fp16_to_f32(dh);
+      for (int j = 0; j < 32; j++) buf[(size_t)r * K + b * 32 + j] = d * (float)(int8_t)blk[2 + j];
+    }
+  } else { fprintf(stderr, "deq_rows_f32: unsupported type %d for %s\n", t.type, name.c_str()); exit(1); }
+  return (float*)dev_upload(buf.data(), n * 4);
+}
+static float* load_f32(const Gguf& g, const std::string& name) {
+  return deq_rows_f32(g, name, 0, -1);
 }
 
 struct Layer { Mat q, k, v, o, gate, up, down; float *an, *fn, *qn, *kn; half *Kc, *Vc; float *Ksc = nullptr, *Vsc = nullptr; };   // --kv q8: Kc / Vc hold int8 codes, Ksc / Vsc the per-row scales
@@ -334,7 +426,7 @@ static Model load_model(const Gguf& g, int maxctx, int seqs, bool paged = false,
   if (te.type != 12 && te.type != 14) { fprintf(stderr, "embedding must be Q4_K or Q6_K\n"); exit(1); }
   m.emb_fmt = te.type == 12 ? F_Q4K : F_Q6K;
   m.V = (int)te.dims[1];
-  m.emb = (uint8_t*)dev_upload(g.base + g.data_start + te.off, (size_t)m.V * (m.H / 256) * (te.type == 12 ? 144 : 210));
+  m.emb = (uint8_t*)dev_upload(g.tdata(te), (size_t)m.V * (m.H / 256) * (te.type == 12 ? 144 : 210));
   m.onorm = load_f32(g, "output_norm.weight");
   m.head = repack(g, g.tensors.count("output.weight") ? "output.weight" : "token_embd.weight");
   for (int l = 0; l < m.L; l++) {

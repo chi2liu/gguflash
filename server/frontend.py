@@ -190,11 +190,20 @@ class Server:
             msgs.append(m)
         if not msgs: return await self.error(w, "400 Bad Request", "messages must be a non-empty list")
         kwargs = dict(req.get("chat_template_kwargs") or {})
-        think_off = req.get("enable_thinking") is False or (isinstance(req.get("thinking"), dict) and req["thinking"].get("type") == "disabled") or req.get("reasoning_effort") == "none" or kwargs.get("enable_thinking") is False
+        think_off = req.get("enable_thinking") is False or (isinstance(req.get("thinking"), dict) and req["thinking"].get("type") == "disabled") or req.get("reasoning_effort") in ("none", "off") or kwargs.get("enable_thinking") is False or kwargs.get("reasoning_effort") in ("none", "off")
         if self.a.family == "muse":
             kwargs.pop("enable_thinking", None)
             if think_off: kwargs.setdefault("reasoning_effort", "low")
             elif req.get("reasoning_effort") in ("low", "medium", "high", "xhigh"): kwargs["reasoning_effort"] = req["reasoning_effort"]
+        elif self.a.family == "qwen4":
+            if think_off:
+                kwargs.pop("reasoning_effort", None)
+                kwargs["enable_thinking"] = False
+            else:
+                eff = kwargs.get("reasoning_effort") or req.get("reasoning_effort")
+                if eff in ("low", "medium", "high", "xhigh"):
+                    kwargs.pop("enable_thinking", None)
+                    kwargs["reasoning_effort"] = "high" if eff == "medium" else eff
         else:
             if think_off: kwargs["enable_thinking"] = False
             elif req.get("reasoning_effort") in ("low", "medium", "high", "xhigh"): kwargs["reasoning_effort"] = req["reasoning_effort"]
@@ -210,6 +219,7 @@ class Server:
         in_think = text.rstrip().endswith(THINK_O); prefill = ""; muse_in_user = False
         if forced is not None:                                           # force a tool call: close an open reasoning block and start the call in the model's own format
             if in_think: text += "\n" + THINK_C + "\n\n"; in_think = False
+            elif text.endswith(THINK_C): text += "\n\n"
             def mk_prefill(name):
                 if self.a.family == "muse":
                     return (' to=' + name + '<|message|><atem:function_calls>\n<atem:invoke name="' + name + '">\n') if name else " to=self<|message|><|eom|><|start|>assistant to="

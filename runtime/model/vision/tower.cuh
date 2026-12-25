@@ -105,14 +105,25 @@ struct Tower : TowerBase {
   // scratch (sized for the largest image seen)
   size_t cap_n = 0; float *X = nullptr, *T = nullptr, *Q = nullptr, *K = nullptr, *V = nullptr; half *Hh = nullptr, *Ah = nullptr; float* pix = nullptr; size_t cap_pix = 0;
 
+  static float rd_elem(const Tensor& t, const uint8_t* raw, size_t i) {
+    if (t.type == 0) return ((const float*)raw)[i];
+    if (t.type == 1) return f16_to_f32(((const uint16_t*)raw)[i]);
+    if (t.type == 30) return gguf_bf16_to_f32(((const uint16_t*)raw)[i]);
+    fprintf(stderr, "vision: unsupported tensor type %d\n", t.type); exit(1);
+  }
   static half* up_half(const Gguf& g, const std::string& name, size_t* n_out = nullptr) {
-    const Tensor& t = g.tensors.at(name); if (t.type != 1) { fprintf(stderr, "vision: %s must be F16\n", name.c_str()); exit(1); }
-    size_t n = 1; for (auto d : t.dims) n *= d; if (n_out) *n_out = n;
-    return (half*)dev_upload(g.base + g.data_start + t.off, n * 2);
+    const Tensor& t = g.tensors.at(name); size_t n = 1; for (auto d : t.dims) n *= d; if (n_out) *n_out = n;
+    const uint8_t* raw = g.tdata(t);
+    if (t.type == 1) return (half*)dev_upload(raw, n * 2);
+    std::vector<uint16_t> h(n); for (size_t i = 0; i < n; i++) h[i] = f32_to_f16(rd_elem(t, raw, i));
+    return (half*)dev_upload(h.data(), n * 2);
   }
   static float* up_f32(const Gguf& g, const std::string& name) {
-    const Tensor& t = g.tensors.at(name); if (t.type != 0) { fprintf(stderr, "vision: %s must be F32\n", name.c_str()); exit(1); }
-    size_t n = 1; for (auto d : t.dims) n *= d; return (float*)dev_upload(g.base + g.data_start + t.off, n * 4);
+    const Tensor& t = g.tensors.at(name); size_t n = 1; for (auto d : t.dims) n *= d;
+    const uint8_t* raw = g.tdata(t);
+    if (t.type == 0) return (float*)dev_upload(raw, n * 4);
+    std::vector<float> f(n); for (size_t i = 0; i < n; i++) f[i] = rd_elem(t, raw, i);
+    return (float*)dev_upload(f.data(), n * 4);
   }
   void load(const char* path) {
     Gguf g = load_gguf(path);
@@ -123,9 +134,9 @@ struct Tower : TowerBase {
     // patch embedding: the two temporal kernels see the same still image, so their sum is the kernel
     {
       const Tensor &t0 = g.tensors.at("v.patch_embd.weight"), &t1 = g.tensors.at("v.patch_embd.weight.1");
-      const size_t n = (size_t)D * 768; std::vector<half> s(n);
-      const half* a = (const half*)(g.base + g.data_start + t0.off); const half* b = (const half*)(g.base + g.data_start + t1.off);
-      for (size_t i = 0; i < n; i++) s[i] = __float2half(__half2float(a[i]) + __half2float(b[i]));
+      const size_t n = (size_t)D * 768; std::vector<uint16_t> s(n);
+      const uint8_t *a = g.tdata(t0), *b = g.tdata(t1);
+      for (size_t i = 0; i < n; i++) s[i] = f32_to_f16(rd_elem(t0, a, i) + rd_elem(t1, b, i));
       pe_w = (half*)dev_upload(s.data(), n * 2);
     }
     pe_b = up_f32(g, "v.patch_embd.bias"); pos = up_f32(g, "v.position_embd.weight");

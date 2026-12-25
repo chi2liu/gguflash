@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 754" width="1200" height="754" role="img" aria-label="Single-stream decode throughput on NVIDIA H100 across four GGUF model families">
-<rect x="1" y="1" width="1198" height="752" rx="16" fill="#ffffff" stroke="#dbe3ee" stroke-width="1.5"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1054" width="1200" height="1054" role="img" aria-label="Single-stream decode throughput on NVIDIA H100 across five GGUF model families">
+<rect x="1" y="1" width="1198" height="1052" rx="16" fill="#ffffff" stroke="#dbe3ee" stroke-width="1.5"/>
 <rect x="28" y="20" width="26" height="4" rx="2" fill="#06b6d4"/><rect x="53" y="20" width="26" height="4" rx="0" fill="#2563eb"/><rect x="78" y="20" width="26" height="4" rx="2" fill="#7c3aed"/>
 <text x="28" y="45" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="19.5" font-weight="700" fill="#0f172a">Single-Stream Decode Throughput on NVIDIA H100 (tokens/s)</text>
 <text x="28" y="65" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="12.2" fill="#475569">80 prompts × 3 runs per dataset · 256 new tokens · greedy · 100% byte-identical output between plain and speculative</text>
@@ -14,7 +14,7 @@
 <text x="912" y="97.5" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="600" fill="#334155">GGUFlash speculative</text>
 <rect x="28" y="122" width="558" height="286" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
 <text x="46" y="149" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#0f172a">Qwen3-8B</text>
-<text x="46" y="166" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#64748b">Dense 36L · Q4_K_M · DFlash (16-tok block)</text>
+<text x="46" y="166" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.6" fill="#64748b">Dense 36L · Q4_K_M · DFlash (16-tok block)</text>
 <rect x="416" y="136" width="154" height="24" rx="12" fill="#ecfeff" stroke="#a5f3fc" stroke-width="1"/>
 <text x="493.0" y="152" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#0e7490">Up to 6.2× llama.cpp</text>
 <line x1="84" y1="374.0" x2="568" y2="374.0" stroke="#cbd5e1" stroke-width="1"/>
@@ -60,7 +60,7 @@
 <text x="487.3" y="393" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#334155">GSM8K</text>
 <rect x="614" y="122" width="558" height="286" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
 <text x="632" y="149" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#0f172a">Qwen3.8-27B</text>
-<text x="632" y="166" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#64748b">GDN + Full Attn 64L · UD-Q4_K_M · DFlash 2</text>
+<text x="632" y="166" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.6" fill="#64748b">GDN + Full Attn 64L · UD-Q4_K_M · DFlash 2</text>
 <rect x="1002" y="136" width="154" height="24" rx="12" fill="#ecfeff" stroke="#a5f3fc" stroke-width="1"/>
 <text x="1079.0" y="152" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#0e7490">Up to 4.4× llama.cpp</text>
 <line x1="670" y1="374.0" x2="1154" y2="374.0" stroke="#cbd5e1" stroke-width="1"/>
@@ -106,7 +106,7 @@
 <text x="1073.3" y="393" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#334155">GSM8K</text>
 <rect x="28" y="424" width="558" height="286" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
 <text x="46" y="451" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#0f172a">Qwen3.6-35B-A3B</text>
-<text x="46" y="468" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#64748b">GDN + 256-Expert MoE 40L · UD-Q4_K_M · DFlash 2</text>
+<text x="46" y="468" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.6" fill="#64748b">GDN + 256-Expert MoE 40L · UD-Q4_K_M · DFlash 2</text>
 <rect x="416" y="438" width="154" height="24" rx="12" fill="#ecfeff" stroke="#a5f3fc" stroke-width="1"/>
 <text x="493.0" y="454" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#0e7490">Up to 3.6× llama.cpp</text>
 <line x1="84" y1="676.0" x2="568" y2="676.0" stroke="#cbd5e1" stroke-width="1"/>
@@ -152,7 +152,7 @@
 <text x="487.3" y="695" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#334155">GSM8K</text>
 <rect x="614" y="424" width="558" height="286" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
 <text x="632" y="451" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#0f172a">Muse-Glimmer-1.5-30B</text>
-<text x="632" y="468" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#64748b">SWA + Full Attn 52L · INT4-Q4_K · DFlash 2</text>
+<text x="632" y="468" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.6" fill="#64748b">SWA + Full Attn 52L · INT4-Q4_K · DFlash 2</text>
 <rect x="1002" y="438" width="154" height="24" rx="12" fill="#ecfeff" stroke="#a5f3fc" stroke-width="1"/>
 <text x="1079.0" y="454" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#0e7490">Up to 7.7× llama.cpp</text>
 <line x1="670" y1="676.0" x2="1154" y2="676.0" stroke="#cbd5e1" stroke-width="1"/>
@@ -196,5 +196,74 @@
 <rect x="1102.3" y="494.7" width="44" height="17" rx="8.5" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/>
 <text x="1124.3" y="506.7" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#1d4ed8">1.65×</text>
 <text x="1073.3" y="695" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#334155">GSM8K</text>
-<text x="28" y="739" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#64748b">Blue pill badges above GGUFlash speculative bars show speedup over llama.cpp + DFlash(2) running the identical draft checkpoint · Higher is better</text>
+<rect x="28" y="726" width="558" height="286" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+<text x="46" y="753" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#0f172a">Qwen4-35B-A3B</text>
+<text x="46" y="770" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.6" fill="#64748b">PLE + DSV4 HC + GDN/QSA + 256-Exp MoE 40L · UD-Q4_K_M · DFlash 2</text>
+<rect x="416" y="740" width="154" height="24" rx="12" fill="#ecfeff" stroke="#a5f3fc" stroke-width="1"/>
+<text x="493.0" y="756" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#0e7490">Up to 3.4× llama.cpp</text>
+<line x1="84" y1="978.0" x2="568" y2="978.0" stroke="#cbd5e1" stroke-width="1"/>
+<text x="76" y="982.0" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#64748b">0</text>
+<line x1="84" y1="926.2" x2="568" y2="926.2" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+<text x="76" y="930.2" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#64748b">200</text>
+<line x1="84" y1="874.5" x2="568" y2="874.5" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+<text x="76" y="878.5" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#64748b">400</text>
+<line x1="84" y1="822.7" x2="568" y2="822.7" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+<text x="76" y="826.7" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#64748b">600</text>
+<rect x="99.2" y="934.3" width="29" height="43.7" rx="4" fill="#cbd5e1"/>
+<text x="113.7" y="929.3" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#475569">169</text>
+<rect x="133.2" y="924.1" width="29" height="53.9" rx="4" fill="#64748b"/>
+<text x="147.7" y="919.1" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#475569">208</text>
+<rect x="167.2" y="917.1" width="29" height="60.9" rx="4" fill="#38bdf8"/>
+<text x="181.7" y="912.1" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#475569">235</text>
+<rect x="201.2" y="880.5" width="29" height="97.5" rx="4" fill="#2563eb"/>
+<text x="215.7" y="875.5" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#1d4ed8">377</text>
+<rect x="193.7" y="844.5" width="44" height="17" rx="8.5" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/>
+<text x="215.7" y="856.5" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#1d4ed8">1.81×</text>
+<text x="164.7" y="997" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#334155">MT-Bench</text>
+<rect x="260.5" y="934.4" width="29" height="43.6" rx="4" fill="#cbd5e1"/>
+<text x="275.0" y="929.4" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#475569">169</text>
+<rect x="294.5" y="908.3" width="29" height="69.7" rx="4" fill="#64748b"/>
+<text x="309.0" y="903.3" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#475569">269</text>
+<rect x="328.5" y="917.3" width="29" height="60.7" rx="4" fill="#38bdf8"/>
+<text x="343.0" y="912.3" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#475569">235</text>
+<rect x="362.5" y="831.2" width="29" height="146.8" rx="4" fill="#2563eb"/>
+<text x="377.0" y="826.2" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#1d4ed8">567</text>
+<rect x="355.0" y="795.2" width="44" height="17" rx="8.5" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/>
+<text x="377.0" y="807.2" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#1d4ed8">2.11×</text>
+<text x="326.0" y="997" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#334155">HumanEval</text>
+<rect x="421.8" y="934.2" width="29" height="43.8" rx="4" fill="#cbd5e1"/>
+<text x="436.3" y="929.2" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#475569">169</text>
+<rect x="455.8" y="900.3" width="29" height="77.7" rx="4" fill="#64748b"/>
+<text x="470.3" y="895.3" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#475569">300</text>
+<rect x="489.8" y="916.9" width="29" height="61.1" rx="4" fill="#38bdf8"/>
+<text x="504.3" y="911.9" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#475569">236</text>
+<rect x="523.8" y="835.3" width="29" height="142.7" rx="4" fill="#2563eb"/>
+<text x="538.3" y="830.3" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#1d4ed8">551</text>
+<rect x="516.3" y="799.3" width="44" height="17" rx="8.5" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/>
+<text x="538.3" y="811.3" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#1d4ed8">1.84×</text>
+<text x="487.3" y="997" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#334155">GSM8K</text>
+<rect x="614" y="726" width="558" height="286" rx="12" fill="#0f172a" stroke="#1e293b" stroke-width="1"/>
+<text x="636" y="756" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#f8fafc">Release Summary Across 5 Model Families</text>
+<text x="636" y="774" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#94a3b8">Why custom verify/fold kernels outperform generic graph execution</text>
+<rect x="636" y="790" width="250" height="98" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+<text x="650" y="818" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="19.5" font-weight="700" fill="#38bdf8">2.2–7.7×</text>
+<text x="650" y="837" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#e2e8f0">vs. llama.cpp Plain</text>
+<text x="650" y="856" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#94a3b8">Up to 1,481 tok/s on 8B;</text>
+<text x="650" y="871" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#94a3b8">567–869 tok/s on 30B–35B models</text>
+<rect x="900" y="790" width="250" height="98" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+<text x="914" y="818" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="19.5" font-weight="700" fill="#22d3ee">1.29–2.11×</text>
+<text x="914" y="837" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#e2e8f0">vs. llama.cpp + DFlash(2)</text>
+<text x="914" y="856" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#94a3b8">Same draft checkpoints;</text>
+<text x="914" y="871" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#94a3b8">Qwen4-35B-A3B peaks at 2.11×</text>
+<rect x="636" y="898" width="250" height="98" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+<text x="650" y="926" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="19.5" font-weight="700" fill="#a78bfa">1.26–1.44×</text>
+<text x="650" y="945" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#e2e8f0">Plain Kernel Advantage</text>
+<text x="650" y="964" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#94a3b8">Planar int8 TC GEMV + fused</text>
+<text x="650" y="979" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#94a3b8">GDN, QSA, PLE &amp; DSV4 HC ops</text>
+<rect x="900" y="898" width="250" height="98" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+<text x="914" y="926" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="19.5" font-weight="700" fill="#34d399">3,600 / 3,600</text>
+<text x="914" y="945" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#e2e8f0">Bitwise-Lossless Output</text>
+<text x="914" y="964" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#94a3b8">Every greedy &amp; sampled run</text>
+<text x="914" y="979" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#94a3b8">matches plain token-for-token</text>
+<text x="28" y="1039" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#64748b">Blue pill badges above GGUFlash speculative bars show speedup over llama.cpp + DFlash(2) running the identical draft checkpoint · Higher is better</text>
 </svg>

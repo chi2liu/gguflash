@@ -11,6 +11,7 @@ int gf_run_qwen3(int argc, char** argv);
 int gf_run_qwen35(int argc, char** argv);
 int gf_run_qwen35moe(int argc, char** argv);
 int gf_run_muse_glimmer(int argc, char** argv);
+int gf_run_qwen4exp(int argc, char** argv);
 
 // minimal GGUF key/value scanner (only needs to find a string value)
 namespace {
@@ -56,7 +57,7 @@ int main(int argc, char** argv) {
     } else fam = gguf_architecture(mpath);
   }
   if (fam.empty()) {
-    fprintf(stderr, "usage: gguflash -m model.gguf|hf_dir [--family qwen3|qwen35|qwen35moe] [--mode plain|dflash|ngram|batch|serve] --ids prompt_ids.txt [-n N] ...\n"
+    fprintf(stderr, "usage: gguflash -m model.gguf|hf_dir [--family qwen3|qwen35|qwen35moe|muse-glimmer|qwen4exp] [--mode plain|dflash|ngram|batch|lanes|serve] --ids prompt_ids.txt [-n N] ...\n"
                     "The model family is read from the GGUF metadata (general.architecture); see docs/flags.md.\n");
     return 1;
   }
@@ -64,6 +65,7 @@ int main(int argc, char** argv) {
   if (fam == "qwen35") return gf_run_qwen35(argc, argv);
   if (fam == "qwen35moe") return gf_run_qwen35moe(argc, argv);
   if (fam == "muse-glimmer") return gf_run_muse_glimmer(argc, argv);
-  fprintf(stderr, "gguflash: unsupported model architecture '%s' (supported: qwen3, qwen35, qwen35moe, muse-glimmer)\n", fam.c_str());
+  if (fam == "qwen4exp") return gf_run_qwen4exp(argc, argv);
+  fprintf(stderr, "gguflash: unsupported model architecture '%s' (supported: qwen3, qwen35, qwen35moe, muse-glimmer, qwen4exp)\n", fam.c_str());
   return 1;
 }

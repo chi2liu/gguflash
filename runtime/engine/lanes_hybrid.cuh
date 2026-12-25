@@ -14,7 +14,7 @@ struct HybridLanes {
   static int lookup(const std::vector<int>& seq, int* d) { return ngram_draft(seq, 7, 6, d); }
   // lanes serve: per-slot state (attention KV of the lane's slot, GDN state + conv history, the lane's draft KV)
   static size_t snap_bytes(const E& e, const DF& D, int L) {
-    return (size_t)(Q_L - e.m.ngdn) * 2 * kv_snap_bytes(e.m.kvq8, Q_NKV, Q_HD, L) + D.L.size() * 2 * (size_t)8 * L * HD * 2 + (size_t)e.m.ngdn * ((size_t)G_HV * 128 * 128 * 4 + (size_t)G_CH * 3 * 4);
+    return (size_t)(Q_L - e.m.ngdn) * 2 * kv_snap_bytes(e.m.kvq8, Q_NKV, Q_HD, L) + D.L.size() * 2 * (size_t)DF::NKV * L * HD * 2 + (size_t)e.m.ngdn * ((size_t)G_HV * 128 * 128 * 4 + (size_t)G_CH * 3 * 4);
   }
   static void copy_state(E& e, DF& D, char* buf, int L, bool to_snap, int slot, int maxctx) {
     char* p = buf; const cudaMemcpyKind k = cudaMemcpyDeviceToDevice;
@@ -30,7 +30,7 @@ struct HybridLanes {
       if (to_snap) { CK(cudaMemcpyAsync(p, S, sb, k, e.st)); p += sb; CK(cudaMemcpyAsync(p, ch, cb, k, e.st)); p += cb; }
       else { CK(cudaMemcpyAsync(S, p, sb, k, e.st)); p += sb; CK(cudaMemcpyAsync(ch, p, cb, k, e.st)); p += cb; }
     }
-    for (auto& dl : D.L) { kv((char*)dl.Kc, 8, HD); kv((char*)dl.Vc, 8, HD); }
+    for (auto& dl : D.L) { kv((char*)dl.Kc, DF::NKV, HD); kv((char*)dl.Vc, DF::NKV, HD); }
   }
   static void reset(E& e, int lane) { e.seq = lane; e.reset_state(); e.seq = 0; }
   static int prefill_from(E& e, int lane, const std::vector<int>& P, int start, std::function<void(int, int)> cb) {

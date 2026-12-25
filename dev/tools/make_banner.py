@@ -17,8 +17,8 @@ FONT = ('DejaVu Sans, Verdana, Segoe UI, system-ui, -apple-system, '
 MARK, MARK_SIZE, MARK_X, MARK_Y = "GGUFlash", 166, 96, 240
 RULE_Y, TAG_Y, STAT_Y, SUB_Y = 272, 332, 384, 428
 TAG = "Lossless speculative decoding for quantized GGUF models"
-STAT = "3.0\u20137.7\u00d7 faster than llama.cpp \u2014 byte-identical output"
-SUB = "One engine for Qwen3-8B, Qwen3.8-27B, Qwen3.6-35B-A3B and Muse-Glimmer-1.5-30B"
+STAT = "2.2\u20137.7\u00d7 faster than llama.cpp \u2014 byte-identical output"
+SUB = "Qwen3-8B \u00b7 Qwen3.8-27B \u00b7 Qwen3.6-35B-A3B \u00b7 Qwen4-35B-A3B \u00b7 Muse-Glimmer-1.5-30B"
 DIAG_TOP, DIAG_BOT = "one verification pass", "4 of 8 drafted tokens accepted per pass"
 CELLS, CELL_W, CELL_H, CELL_GAP, CELL_ACC, CELL_X, CELL_Y = 8, 46, 62, 12, 4, 1062, 180
 
@@ -88,7 +88,7 @@ def emit_svg(path):
          f'<text x="{MARK_X + 1}" y="{TAG_Y}" font-family="{FONT}" font-size="30" fill="{DIM}">{TAG}</text>',
          f'<text x="{MARK_X + 1}" y="{STAT_Y}" font-family="{FONT}" font-size="27" font-weight="bold" '
          f'fill="{ACCENT}">{STAT}</text>',
-         f'<text x="{MARK_X + 1}" y="{SUB_Y}" font-family="{FONT}" font-size="21" fill="{FAINT}">{SUB}</text>',
+         f'<text x="{MARK_X + 1}" y="{SUB_Y}" font-family="{FONT}" font-size="19.5" fill="{FAINT}">{SUB}</text>',
          f'<text x="{mid:.0f}" y="150" font-family="{FONT}" font-size="24" fill="#7dd3fc" '
          f'text-anchor="middle">{DIAG_TOP}</text>']
     for i, (x, y) in enumerate(c):
@@ -184,7 +184,7 @@ def render_png(png_path, scale=3, out_w=1280):
                     fill=tuple(int(v) for v in col) + (al,))
     put(TAG, MARK_X + 1, TAG_Y, 30, DIM)
     put(STAT, MARK_X + 1, STAT_Y, 27, ACCENT, True)
-    put(SUB, MARK_X + 1, SUB_Y, 21, FAINT)
+    put(SUB, MARK_X + 1, SUB_Y, 19.5, FAINT)
 
     c, rw = cells(), diag_row_width()
     mid = CELL_X + rw / 2

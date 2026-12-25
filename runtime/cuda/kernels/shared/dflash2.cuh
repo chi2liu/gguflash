@@ -326,7 +326,7 @@ __global__ void __launch_bounds__(512) sel_chain(
   pdl_trigger(); pdl_wait();
   const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
   __shared__ float w[256]; __shared__ float sc[16]; __shared__ int utok;
-  if (tid == 0) utok = tctl->tok[0];
+  if (tid == 0) { utok = tctl->tok[0]; tctl->nrows = 1 + nprop; }
   for (int p = 0; p < nprop; p++) {
     const int r = p + 1;
     __syncthreads();
@@ -407,10 +407,154 @@ struct DraftLayer {
   half *Kc, *Vc, *Kb, *Vb;
 };
 
+template <class T, class = void> struct df_nh_tr { static constexpr int v = 32; };
+template <class T> struct df_nh_tr<T, std::void_t<decltype(T::D_NH)>> { static constexpr int v = T::D_NH; };
+template <class T, class = void> struct df_nkv_tr { static constexpr int v = 8; };
+template <class T> struct df_nkv_tr<T, std::void_t<decltype(T::D_NKV)>> { static constexpr int v = T::D_NKV; };
+template <class T, class = void> struct df_causal_tr { static constexpr int v = 0; };
+template <class T> struct df_causal_tr<T, std::void_t<decltype(T::D_CAUSAL)>> { static constexpr int v = T::D_CAUSAL; };
+template <class T, class = void> struct df_sw_tr { static constexpr int v = 2048; };
+template <class T> struct df_sw_tr<T, std::void_t<decltype(T::D_SW)>> { static constexpr int v = T::D_SW; };
+
+template <int D_NKV>
+__global__ void dctx_store_t(const float* kc, const float* vc, const float* kn, half* Kc, half* Vc, const DCtl* dc, int maxctx, float base, float eps) {
+  pdl_trigger(); pdl_wait();
+  const int r = blockIdx.x, hh = blockIdx.y, d = threadIdx.x;
+  if (r >= dc->c) return;
+  const int pos = dc->ctx_pos0 + r;
+  if (hh >= D_NKV) { Vc[((size_t)(hh - D_NKV) * maxctx + pos) * HD + d] = __float2half(vc[(size_t)r * (D_NKV * HD) + (hh - D_NKV) * HD + d]); return; }
+  const float x = kc[(size_t)r * (D_NKV * HD) + hh * HD + d];
+  float ss = warp_sum(x * x);
+  __shared__ float red[4]; __shared__ float xs[HD];
+  if ((d & 31) == 0) red[d >> 5] = ss;
+  __syncthreads();
+  const float rs = rsqrtf((red[0] + red[1] + red[2] + red[3]) / HD + eps);
+  xs[d] = x * rs * kn[d];
+  __syncthreads();
+  if (d < 64) {
+    float freq = powf(base, -2.0f * d / HD), sn, cs; sincosf((float)pos * freq, &sn, &cs);
+    const float x0 = xs[d], x1 = xs[d + 64];
+    half* dst = Kc + ((size_t)hh * maxctx + pos) * HD;
+    dst[d] = __float2half(x0 * cs - x1 * sn); dst[d + 64] = __float2half(x1 * cs + x0 * sn);
+  }
+}
+template <int D_NH, int D_NKV>
+__global__ void dblk_qkrope_t(float* q, const float* kk, const float* vv, const float* qn, const float* kn, half* Kb, half* Vb, const DCtl* dc, float base, float eps) {
+  pdl_trigger(); pdl_wait();
+  const int r = blockIdx.x, hh = blockIdx.y, d = threadIdx.x, pos = dc->start + r;
+  if (hh >= D_NH + D_NKV) { const int h = hh - (D_NH + D_NKV); Vb[((size_t)h * 16 + r) * HD + d] = __float2half(vv[(size_t)r * (D_NKV * HD) + h * HD + d]); return; }
+  const bool isq = hh < D_NH;
+  const float x = isq ? q[(size_t)r * (D_NH * HD) + hh * HD + d] : kk[(size_t)r * (D_NKV * HD) + (hh - D_NH) * HD + d];
+  const float* nw = isq ? qn : kn;
+  float ss = warp_sum(x * x);
+  __shared__ float red[4]; __shared__ float xs[HD];
+  if ((d & 31) == 0) red[d >> 5] = ss;
+  __syncthreads();
+  const float rs = rsqrtf((red[0] + red[1] + red[2] + red[3]) / HD + eps);
+  xs[d] = x * rs * nw[d];
+  __syncthreads();
+  if (d < 64) {
+    float freq = powf(base, -2.0f * d / HD), sn, cs; sincosf((float)pos * freq, &sn, &cs);
+    const float x0 = xs[d], x1 = xs[d + 64], o0 = x0 * cs - x1 * sn, o1 = x1 * cs + x0 * sn;
+    if (isq) { float* dst = q + (size_t)r * (D_NH * HD) + hh * HD; dst[d] = o0; dst[d + 64] = o1; }
+    else { half* dst = Kb + ((size_t)(hh - D_NH) * 16 + r) * HD; dst[d] = __float2half(o0); dst[d + 64] = __float2half(o1); }
+  }
+}
+template <int D_NH, int D_NKV, int D_CAUSAL, int D_SW>
+__global__ void __launch_bounds__(128) dattn2_split_t(const float* q, const half* Kc, const half* Vc, const half* Kb, const half* Vb, float* part, float* ml, const DCtl* dc, int maxctx, int blk = 8) {
+  pdl_trigger(); pdl_wait();
+  constexpr int HPG = D_NH / D_NKV, BG_PER_KV = HPG / 4;
+  const int s = blockIdx.x, hg = blockIdx.y, r = blockIdx.z, kvh = hg / BG_PER_KV;
+  const int P = dc->nctx, lo = D_SW > 0 ? max(0, P + r - (D_SW - 1)) : 0, nc = P - lo, len = nc + (D_CAUSAL ? (r + 1) : blk);
+  const int chunk = chunk_for(len), start = s * chunk;
+  if (start >= len) return;
+  const int end = min(len, start + chunk), tid = threadIdx.x, w = tid >> 5, lane = tid & 31;
+  __shared__ float qs[4][HD];
+  __shared__ __align__(16) half Ks[32][HD + 8];
+  __shared__ __align__(16) half Vs[32][HD];
+  __shared__ float ps[4][32]; __shared__ float scs[4]; __shared__ float mlsh[4][2];
+  const float sm = rsqrtf((float)HD);
+#pragma unroll
+  for (int h = 0; h < 4; h++) qs[h][tid] = q[(size_t)r * (D_NH * HD) + (hg * 4 + h) * HD + tid] * sm;
+  const half* Kg = Kc + (size_t)kvh * maxctx * HD; const half* Vg = Vc + (size_t)kvh * maxctx * HD;
+  const half* Kbl = Kb + (size_t)kvh * 16 * HD; const half* Vbl = Vb + (size_t)kvh * 16 * HD;
+  float m = -INFINITY, l = 0.f, acc[4] = {0, 0, 0, 0};
+  for (int tile = start; tile < end; tile += 32) {
+    for (int j = tid; j < 512; j += 128) {
+      const int row = j >> 4, c = j & 15, tt = tile + row;
+      uint4 kv = make_uint4(0, 0, 0, 0), vv = kv;
+      if (tt < end) {
+        const half* kp = tt < nc ? Kg + (size_t)(lo + tt) * HD : Kbl + (size_t)(tt - nc) * HD;
+        const half* vp = tt < nc ? Vg + (size_t)(lo + tt) * HD : Vbl + (size_t)(tt - nc) * HD;
+        kv = *((const uint4*)kp + c); vv = *((const uint4*)vp + c);
+      }
+      *(uint4*)&Ks[row][c * 8] = kv; *(uint4*)&Vs[row][c * 8] = vv;
+    }
+    __syncthreads();
+    float sc = 0.f;
+#pragma unroll
+    for (int c = 0; c < 16; c++) {
+      uint4 kv = *(const uint4*)&Ks[lane][c * 8]; const half2* k2 = (const half2*)&kv;
+#pragma unroll
+      for (int i = 0; i < 4; i++) { float2 kf = __half22float2(k2[i]); sc += kf.x * qs[w][c * 8 + 2 * i] + kf.y * qs[w][c * 8 + 2 * i + 1]; }
+    }
+    const bool valid = tile + lane < end;
+    const float sv = valid ? sc : -INFINITY, mn = fmaxf(m, warp_max(sv));
+    const float p = valid ? __expf(sv - mn) : 0.f, alpha = __expf(m - mn);
+    l = l * alpha + warp_sum(p); m = mn;
+    ps[w][lane] = p; if (lane == 0) scs[w] = alpha;
+    __syncthreads();
+#pragma unroll
+    for (int h = 0; h < 4; h++) {
+      float a2 = acc[h] * scs[h];
+#pragma unroll 8
+      for (int t = 0; t < 32; t++) a2 += ps[h][t] * __half2float(Vs[t][tid]);
+      acc[h] = a2;
+    }
+    __syncthreads();
+  }
+  if (lane == 0) { mlsh[w][0] = m; mlsh[w][1] = l; }
+  __syncthreads();
+#pragma unroll
+  for (int h = 0; h < 4; h++) {
+    const size_t idx = ((size_t)r * D_NH + hg * 4 + h) * NSPL + s;
+    part[idx * HD + tid] = acc[h];
+    if (tid == 0) { ml[idx * 2] = mlsh[h][0]; ml[idx * 2 + 1] = mlsh[h][1]; }
+  }
+}
+template <int D_NH, int D_CAUSAL, int D_SW>
+__global__ void dattn2_combine_t(const float* part, const float* ml, uint16_t* xb, const DCtl* dc, int blk = 8) {
+  pdl_trigger(); pdl_wait();
+  const int head = blockIdx.x, r = blockIdx.y, d = threadIdx.x;
+  const int P = dc->nctx, lo = D_SW > 0 ? max(0, P + r - (D_SW - 1)) : 0, len = (P - lo) + (D_CAUSAL ? (r + 1) : blk);
+  const int chunk = chunk_for(len), nact = (len + chunk - 1) / chunk;
+  const size_t base = ((size_t)r * D_NH + head) * NSPL;
+  float M = -INFINITY;
+  for (int s = 0; s < nact; s++) M = fmaxf(M, ml[(base + s) * 2]);
+  float L = 0.f, O = 0.f;
+  for (int s = 0; s < nact; s++) { const float wgt = __expf(ml[(base + s) * 2] - M); L += ml[(base + s) * 2 + 1] * wgt; O += part[(base + s) * HD + d] * wgt; }
+  bfrag_put(xb, r, head * HD + d, (D_NH * HD) / 16, O / L);
+}
+template <int D_NH, int D_CAUSAL, int D_SW>
+__global__ void __launch_bounds__(128) dattn2_combine_q8_t(const float* part, const float* ml, int8_t* dB, float2* dsc, const DCtl* dc, int blk = 8) {
+  pdl_trigger(); pdl_wait();
+  const int head = blockIdx.x, r = blockIdx.y, d = threadIdx.x;
+  const int P = dc->nctx, lo = D_SW > 0 ? max(0, P + r - (D_SW - 1)) : 0, len = (P - lo) + (D_CAUSAL ? (r + 1) : blk);
+  const int chunk = chunk_for(len), nact = (len + chunk - 1) / chunk;
+  const size_t base = ((size_t)r * D_NH + head) * NSPL;
+  float M = -INFINITY;
+  for (int s = 0; s < nact; s++) M = fmaxf(M, ml[(base + s) * 2]);
+  float L = 0.f, O = 0.f;
+  for (int s = 0; s < nact; s++) { const float wgt = __expf(ml[(base + s) * 2] - M); L += ml[(base + s) * 2 + 1] * wgt; O += part[(base + s) * HD + d] * wgt; }
+  quant_store(O / L, r, head * 4 + (d >> 5), (D_NH * HD) / 32, dB, dsc, d & 31);
+}
+
 template <class Cfg>
 struct DFlash2 {
   using Dd = typename Cfg::Dd; using Eng = typename Cfg::Eng; using Mod = typename Cfg::Mod; using Buf = typename Cfg::Buf;
   static constexpr int D_H = Dd::D_H, D_FF = Dd::D_FF, D_DL = Dd::D_DL, D_NTAP = Dd::D_NTAP, D_BLK = Dd::D_BLK, D_TAPW = D_NTAP * D_H, D_DYN = 4 * (D_H / 16), D_NT = DRAFT_NT(Dd);
+  static constexpr int D_NH = df_nh_tr<Cfg>::v, D_NKV = df_nkv_tr<Cfg>::v, D_CAUSAL = df_causal_tr<Cfg>::v, D_SW = df_sw_tr<Cfg>::v, NKV = D_NKV;
+  static constexpr int D_QD = D_NH * HD, D_KVD = D_NKV * HD;
   int blk = D_BLK;
   bool use_q8 = false;
   std::vector<DraftLayer> L; BMat fc; Mat fcq; float *hnorm, *fnorm;
@@ -463,8 +607,8 @@ struct DFlash2 {
       lin_pair(p + "attention_conv.kernel_projection.weight", d.ckp, d.ckpq); lin_pair(p + "mlp_conv.kernel_projection.weight", d.mkp, d.mkpq);
       d.in = vec(p + "input_layernorm.weight"); d.post = vec(p + "post_attention_layernorm.weight"); d.qn = vec(p + "self_attn.q_norm.weight"); d.kn = vec(p + "self_attn.k_norm.weight");
       d.cbase = vec(p + "attention_conv.base_kernel"); d.mbase = vec(p + "mlp_conv.base_kernel");
-      const size_t kv = (size_t)8 * maxctx * HD * sizeof(half);
-      CK(cudaMalloc(&d.Kc, kv)); CK(cudaMalloc(&d.Vc, kv)); CK(cudaMalloc(&d.Kb, 8 * 16 * HD * 2)); CK(cudaMalloc(&d.Vb, 8 * 16 * HD * 2));
+      const size_t kv = (size_t)D_NKV * maxctx * HD * sizeof(half);
+      CK(cudaMalloc(&d.Kc, kv)); CK(cudaMalloc(&d.Vc, kv)); CK(cudaMalloc(&d.Kb, D_NKV * 16 * HD * 2)); CK(cudaMalloc(&d.Vb, D_NKV * 16 * HD * 2));
       L.push_back(d);
     }
     lin_pair("fc.weight", fc, fcq); hnorm = vec("hidden_norm.weight"); fnorm = vec("norm.weight"); fclose(bf);
@@ -472,16 +616,16 @@ struct DFlash2 {
     const bool want_sel = es ? (atoi(es) != 0) : Cfg::DEFAULT_SEL;
     if (want_sel) { FILE* tf = fopen((prefix + "sel.manifest").c_str(), "r"); if (tf) { fclose(tf); load_selector(prefix + "sel"); } else if (es) load_selector(prefix + "sel"); }
     auto F = [&](float** p, size_t n) { CK(cudaMalloc(p, n * 4)); CK(cudaMemset(*p, 0, n * 4)); };
-    F(&hc, (size_t)MAXR * D_H); F(&kc, (size_t)MAXR * 1024); F(&vc, (size_t)MAXR * 1024); F(&nf, (size_t)MAXR * D_H);
+    F(&hc, (size_t)MAXR * D_H); F(&kc, (size_t)MAXR * D_KVD); F(&vc, (size_t)MAXR * D_KVD); F(&nf, (size_t)MAXR * D_H);
     F(&xr, 16 * D_H); F(&dx, 16 * D_H); F(&dyn, 16 * D_DYN);
-    F(&dq, 16 * 4096); F(&dk, 16 * 1024); F(&dv, 16 * 1024); F(&ao, 16 * D_H); F(&g1, 16 * D_FF); F(&g2, 16 * D_FF);
+    F(&dq, 16 * D_QD); F(&dk, 16 * D_KVD); F(&dv, 16 * D_KVD); F(&ao, 16 * D_H); F(&g1, 16 * D_FF); F(&g2, 16 * D_FF);
     if (use_q8) {
-      const size_t maxk = std::max<size_t>(D_TAPW, std::max<size_t>(D_FF, D_H));
+      const size_t maxk = std::max<size_t>(std::max<size_t>(D_TAPW, D_QD), std::max<size_t>(D_FF, D_H));
       CK(cudaMalloc(&dB, (size_t)MAXR * maxk)); CK(cudaMemset(dB, 0, (size_t)MAXR * maxk));
       CK(cudaMalloc(&dsc, (size_t)MAXR * (maxk / 32) * sizeof(float2))); CK(cudaMemset(dsc, 0, (size_t)MAXR * (maxk / 32) * sizeof(float2)));
     } else {
       auto U = [&](uint16_t** p, size_t ksteps) { const size_t n = (size_t)8 * ksteps * 32 * 8; CK(cudaMalloc(p, n)); CK(cudaMemset(*p, 0, n)); };
-      U(&tapb, D_TAPW / 16); U(&xb5, D_H / 16); U(&xb4, 256); U(&xb17, D_FF / 16);
+      U(&tapb, D_TAPW / 16); U(&xb5, D_H / 16); U(&xb4, D_QD / 16); U(&xb17, D_FF / 16);
     }
     CK(cudaMalloc(&dctl, sizeof(DCtl))); CK(cudaMalloc(&dout, 16 * 4)); CK(cudaMemset(dctl, 0, sizeof(DCtl)));
     for (int i = 0; i < 64; i++) CK(cudaMallocHost(&ring[i], sizeof(DCtl)));
@@ -500,8 +644,8 @@ struct DFlash2 {
       gemv(cb, dB, dsc, D_TAPW, {mkseg(fcq, hc, D_H, 0)}, st);
       g_kid = 9; launch(rms_q8_f<Dd>, cb, QNT, st, (const float*)hc, (const float*)hnorm, nf, dB, dsc, eps);
       for (int l = 0; l < D_DL; l++) {
-        gemv(cb, dB, dsc, D_H, {mkseg(L[l].kq, kc, 1024, 0), mkseg(L[l].vq, vc, 1024, 0)}, st);
-        g_kid = 9; launch(dctx_store, dim3(cb, 16), 128, st, (const float*)kc, (const float*)vc, (const float*)L[l].kn, L[l].Kc, L[l].Vc, (const DCtl*)dctl, maxctx, base, eps);
+        gemv(cb, dB, dsc, D_H, {mkseg(L[l].kq, kc, D_KVD, 0), mkseg(L[l].vq, vc, D_KVD, 0)}, st);
+        g_kid = 9; launch((dctx_store_t<D_NKV>), dim3(cb, 2 * D_NKV), 128, st, (const float*)kc, (const float*)vc, (const float*)L[l].kn, L[l].Kc, L[l].Vc, (const DCtl*)dctl, maxctx, base, eps);
       }
       return;
     }
@@ -509,8 +653,8 @@ struct DFlash2 {
     gemvb(cb, tapb, D_TAPW, {bseg(fc, hc, D_H, 0)}, st);
     g_kid = 9; launch(rms_bf_f<Dd>, cb, D_NT, st, (const float*)hc, (const float*)hnorm, nf, xb5, eps);
     for (int l = 0; l < D_DL; l++) {
-      gemvb(cb, xb5, D_H, {bseg(L[l].k, kc, 1024, 0), bseg(L[l].v, vc, 1024, 0)}, st);
-      g_kid = 9; launch(dctx_store, dim3(cb, 16), 128, st, (const float*)kc, (const float*)vc, (const float*)L[l].kn, L[l].Kc, L[l].Vc, (const DCtl*)dctl, maxctx, base, eps);
+      gemvb(cb, xb5, D_H, {bseg(L[l].k, kc, D_KVD, 0), bseg(L[l].v, vc, D_KVD, 0)}, st);
+      g_kid = 9; launch((dctx_store_t<D_NKV>), dim3(cb, 2 * D_NKV), 128, st, (const float*)kc, (const float*)vc, (const float*)L[l].kn, L[l].Kc, L[l].Vc, (const DCtl*)dctl, maxctx, base, eps);
     }
   }
 
@@ -524,11 +668,11 @@ struct DFlash2 {
         DraftLayer& d = L[l];
         gemv(B, dB, dsc, D_H, {mkseg(d.ckpq, dyn, D_DYN, 0)}, st);
         g_kid = 9; launch(dconv0_q8<Dd>, B, QNT, st, (const float*)nf, (const float*)d.cbase, (const float*)dyn, dB, dsc);
-        gemv(B, dB, dsc, D_H, {mkseg(d.qq, dq, 4096, 0), mkseg(d.kq, dk, 1024, 0), mkseg(d.vq, dv, 1024, 0)}, st);
-        g_kid = 9; launch(dblk_qkrope, dim3(B, 48), 128, st, dq, (const float*)dk, (const float*)dv, (const float*)d.qn, (const float*)d.kn, d.Kb, d.Vb, (const DCtl*)dctl, base, eps);
-        g_kid = 9; launch(dattn2_split, dim3(NSPL, 8, B), 128, st, (const float*)dq, (const half*)d.Kc, (const half*)d.Vc, (const half*)d.Kb, (const half*)d.Vb, b.part, b.ml, (const DCtl*)dctl, maxctx, B);
-        g_kid = 9; launch(dattn2_combine_q8, dim3(32, B), 128, st, (const float*)b.part, (const float*)b.ml, dB, dsc, (const DCtl*)dctl, B);
-        gemv(B, dB, dsc, 4096, {mkseg(d.oq, ao, D_H, 0)}, st);
+        gemv(B, dB, dsc, D_H, {mkseg(d.qq, dq, D_QD, 0), mkseg(d.kq, dk, D_KVD, 0), mkseg(d.vq, dv, D_KVD, 0)}, st);
+        g_kid = 9; launch((dblk_qkrope_t<D_NH, D_NKV>), dim3(B, D_NH + 2 * D_NKV), 128, st, dq, (const float*)dk, (const float*)dv, (const float*)d.qn, (const float*)d.kn, d.Kb, d.Vb, (const DCtl*)dctl, base, eps);
+        g_kid = 9; launch((dattn2_split_t<D_NH, D_NKV, D_CAUSAL, D_SW>), dim3(NSPL, D_NH / 4, B), 128, st, (const float*)dq, (const half*)d.Kc, (const half*)d.Vc, (const half*)d.Kb, (const half*)d.Vb, b.part, b.ml, (const DCtl*)dctl, maxctx, B);
+        g_kid = 9; launch((dattn2_combine_q8_t<D_NH, D_CAUSAL, D_SW>), dim3(D_NH, B), 128, st, (const float*)b.part, (const float*)b.ml, dB, dsc, (const DCtl*)dctl, B);
+        gemv(B, dB, dsc, D_QD, {mkseg(d.oq, ao, D_H, 0)}, st);
         g_kid = 9; launch(dconv1_rms_q8_f<Dd>, B, QNT, st, (const float*)ao, (const float*)d.cbase, (const float*)dyn, (const float*)dx, xr, (const float*)d.post, nf, dB, dsc, eps, 0);
         gemv(B, dB, dsc, D_H, {mkseg(d.mkpq, dyn, D_DYN, 0)}, st);
         g_kid = 9; launch(dconv0_q8<Dd>, B, QNT, st, (const float*)nf, (const float*)d.mbase, (const float*)dyn, dB, dsc);
@@ -547,11 +691,11 @@ struct DFlash2 {
         g_kid = 9; launch(rms_bf_f<Dd>, B, D_NT, st, (const float*)dx, (const float*)d.in, nf, xb5, eps);
         gemvb(B, xb5, D_H, {bseg(d.ckp, dyn, D_DYN, 0)}, st);
         g_kid = 9; launch(dconv<Dd, 0>, B, D_NT, st, (const float*)nf, (const float*)d.cbase, (const float*)dyn, (const float*)nullptr, (float*)nullptr, xb5);
-        gemvb(B, xb5, D_H, {bseg(d.q, dq, 4096, 0), bseg(d.k, dk, 1024, 0), bseg(d.v, dv, 1024, 0)}, st);
-        g_kid = 9; launch(dblk_qkrope, dim3(B, 48), 128, st, dq, (const float*)dk, (const float*)dv, (const float*)d.qn, (const float*)d.kn, d.Kb, d.Vb, (const DCtl*)dctl, base, eps);
-        g_kid = 9; launch(dattn2_split, dim3(NSPL, 8, B), 128, st, (const float*)dq, (const half*)d.Kc, (const half*)d.Vc, (const half*)d.Kb, (const half*)d.Vb, b.part, b.ml, (const DCtl*)dctl, maxctx, B);
-        g_kid = 9; launch(dattn2_combine, dim3(32, B), 128, st, (const float*)b.part, (const float*)b.ml, xb4, (const DCtl*)dctl, B);
-        gemvb(B, xb4, 4096, {bseg(d.o, ao, D_H, 0)}, st);
+        gemvb(B, xb5, D_H, {bseg(d.q, dq, D_QD, 0), bseg(d.k, dk, D_KVD, 0), bseg(d.v, dv, D_KVD, 0)}, st);
+        g_kid = 9; launch((dblk_qkrope_t<D_NH, D_NKV>), dim3(B, D_NH + 2 * D_NKV), 128, st, dq, (const float*)dk, (const float*)dv, (const float*)d.qn, (const float*)d.kn, d.Kb, d.Vb, (const DCtl*)dctl, base, eps);
+        g_kid = 9; launch((dattn2_split_t<D_NH, D_NKV, D_CAUSAL, D_SW>), dim3(NSPL, D_NH / 4, B), 128, st, (const float*)dq, (const half*)d.Kc, (const half*)d.Vc, (const half*)d.Kb, (const half*)d.Vb, b.part, b.ml, (const DCtl*)dctl, maxctx, B);
+        g_kid = 9; launch((dattn2_combine_t<D_NH, D_CAUSAL, D_SW>), dim3(D_NH, B), 128, st, (const float*)b.part, (const float*)b.ml, xb4, (const DCtl*)dctl, B);
+        gemvb(B, xb4, D_QD, {bseg(d.o, ao, D_H, 0)}, st);
         g_kid = 9; launch(dconv<Dd, 1>, B, D_NT, st, (const float*)ao, (const float*)d.cbase, (const float*)dyn, (const float*)dx, xr, (uint16_t*)nullptr);
         g_kid = 9; launch(rms_bf_f<Dd>, B, D_NT, st, (const float*)xr, (const float*)d.post, nf, xb5, eps);
         gemvb(B, xb5, D_H, {bseg(d.mkp, dyn, D_DYN, 0)}, st);

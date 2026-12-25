@@ -43,7 +43,7 @@ def describe(path):
     return {"arch": arch, "embedding_length": m.get(f"{arch}.embedding_length"), "block_count": m.get(f"{arch}.block_count")}
 
 def family_of(path):
-    """Server family key ('8' = qwen3, '27' = qwen35, '36' = qwen35moe, 'muse' = muse-glimmer) of a GGUF file."""
+    """Server family key ('8' = qwen3, '27' = qwen35, '36' = qwen35moe, 'muse' = muse-glimmer, 'qwen4' = qwen4exp) of a GGUF file."""
     arch = describe(path)["arch"]
-    try: return {"qwen3": "8", "qwen35": "27", "qwen35moe": "36", "muse-glimmer": "muse"}[arch]
-    except KeyError: raise SystemExit(f"unsupported model architecture '{arch}' (supported: qwen3, qwen35, qwen35moe, muse-glimmer)")
+    try: return {"qwen3": "8", "qwen35": "27", "qwen35moe": "36", "muse-glimmer": "muse", "qwen4exp": "qwen4"}[arch]
+    except KeyError: raise SystemExit(f"unsupported model architecture '{arch}' (supported: qwen3, qwen35, qwen35moe, muse-glimmer, qwen4exp)")
