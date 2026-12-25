@@ -82,3 +82,24 @@ __global__ void deq_q6k(const uint4* ql, const uint2* qh, const uint4* scp, cons
   }
 }
 
+
+__global__ void deq_nvfp4(const uint4* qs, const uint4* dp, half* out, int K, int nsb, float scale) {
+  const int tile = blockIdx.x, sb = blockIdx.y, lane = threadIdx.x, g = lane >> 2, t4 = lane & 3;
+  const size_t base = (size_t)tile * nsb + sb;
+  const uint4 sG = dp[base * 16 + g], sG8 = dp[base * 16 + g + 8];
+  for (int q4 = 0; q4 < 4; q4++) {
+    const uint4 W = qs[(base * 4 + q4) * 32 + lane];
+    for (int up = 0; up < 2; up++) {
+      const int2 av = tab16_nvfp4(up ? W.z : W.x), bv = tab16_nvfp4(up ? W.w : W.y);
+      for (int hl = 0; hl < 2; hl++) {
+        const int st = q4 * 4 + up * 2 + hl;
+        for (int rs = 0; rs < 2; rs++) {
+          const uint32_t a = (uint32_t)(rs ? (hl ? bv.y : bv.x) : (hl ? av.y : av.x));
+          const float R = scale * ue4m3_f((uint8_t)sel_byte(rs ? sG8 : sG, st));
+          st4h(out + (size_t)(tile * 16 + g + 8 * rs) * K + sb * 256 + st * 16 + t4 * 4,
+               R * (float)(int8_t)(a), R * (float)(int8_t)(a >> 8), R * (float)(int8_t)(a >> 16), R * (float)(int8_t)(a >> 24));
+        }
+      }
+    }
+  }
+}

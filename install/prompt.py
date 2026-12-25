@@ -17,8 +17,9 @@ FAM = {  # stop token ids, append an empty think block
     "8":     dict(stops={151645, 151643}, think=True),
     "27":    dict(stops={248046, 248044}, think=False),
     "36":    dict(stops={248046, 248044}, think=False),
-    "muse":  dict(stops={200008, 200001}, think=False),
-    "qwen4": dict(stops={248046, 248044}, think=False),
+    "muse":    dict(stops={200008, 200001}, think=False),
+    "qwen4":   dict(stops={248046, 248044}, think=False),
+    "inkling": dict(stops={200006, 199999}, think=False),
 }
 
 def post(port, path, d, timeout=600):
@@ -68,11 +69,13 @@ def main(argv=None):
         else: sys.exit("tokenizer server did not start")
         tkw = (
             {"chat_template_kwargs": {"reasoning_effort": "high" if args.think else "low"}} if args.family == "muse"
+            else {"chat_template_kwargs": {"reasoning_effort": "high" if args.think else "none"}} if args.family == "inkling"
             else {"chat_template_kwargs": {"enable_thinking": bool(args.think)}} if args.family == "qwen4"
             else {}
         )
         text = post(port, "/apply-template", {"messages": [{"role": "user", "content": args.prompt}], **tkw})["prompt"]
         if args.family == "muse" and not args.think: text += " to=user<|message|>"
+        elif args.family == "inkling" and not args.think: text += "<|message_model|><|content_thinking|><|end_message|><|message_model|><|content_text|>"
         elif FAM[args.family]["think"] and "<think>" not in text: text += "<think>\n\n</think>\n\n"    # Qwen3-8B: thinking off
         elif text.endswith("<think>\n") and not args.think: text += "\n</think>\n\n"                    # Qwen3.6/3.8 templates open a think block; close it unless --think
         ids = post(port, "/tokenize", {"content": text, "add_special": args.family == "muse" and not text.startswith("<|begin_of_text|>"), "parse_special": True})["tokens"]
@@ -85,10 +88,11 @@ def main(argv=None):
             res[name] = (out, tps, tpc, post(port, "/detokenize", {"tokens": out})["content"])
         o_p, o_s = res["plain"], res["speculative"]
         disp = o_s[3]
-        if args.family == "muse" and args.think:
+        if (args.family == "muse" and args.think) or args.family == "inkling":
             from importlib import import_module
             top = __package__.rpartition(".")[0]
-            mp = import_module(f"{top}.server.output" if top else "server.output").MuseOutputParser(False)
+            mod = import_module(f"{top}.server.output" if top else "server.output")
+            mp = mod.MuseOutputParser(False) if args.family == "muse" else mod.InklingOutputParser(not args.think)
             segs = mp.feed(disp, final=True)
             r_txt = "".join(t for k, t in segs if k == "reasoning")
             c_txt = "".join(t for k, t in segs if k == "content")

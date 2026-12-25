@@ -18,7 +18,8 @@ FAMILIES = [
     Family("27",   "qwen35",       5120, "Qwen3.8-27B",         "incoai/Qwen3.8-27B-DFlash2",               "dflash2", "Apache-2.0", "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M"),
     Family("36",   "qwen35moe",    2048, "Qwen3.6-35B-A3B",     "incoai/Qwen3.6-35B-A3B-DFlash2",           "dflash2", "Apache-2.0", "unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_M"),
     Family("muse", "muse-glimmer", 6656, "Muse-Glimmer-1.5-30B", "meta-models/Muse-Glimmer-1.5-30B-assistant", "dflash2", "Apache-2.0", "meta-models/Muse-Glimmer-1.5-30B-GGUF:INT4-Q4_K"),
-    Family("qwen4","qwen4exp",     2048, "Qwen4-35B-A3B",        "incoai/Qwen4-35B-A3B-DFlash2",               "dflash2", "Apache-2.0", "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"),
+    Family("qwen4",  "qwen4exp",      2048, "Qwen4-35B-A3B",        "incoai/Qwen4-35B-A3B-DFlash2",               "dflash2", "Apache-2.0", "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"),
+    Family("inkling","inkling2_loop", 2304, "Inkling-2-Mini",       "incoai/Inkling-2-Mini-DFlash2",              "dflash2", "Apache-2.0", "unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M"),
 ]
 
 def lookup(arch, hidden):

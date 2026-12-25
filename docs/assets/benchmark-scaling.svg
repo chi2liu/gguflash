@@ -1,127 +1,127 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 496" width="1200" height="496" role="img" aria-label="Concurrent speculative lanes scaling and GPU memory footprint on H100">
-<rect x="1" y="1" width="1198" height="494" rx="16" fill="#ffffff" stroke="#dbe3ee" stroke-width="1.5"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 524" width="1200" height="524" role="img" aria-label="Concurrent speculative lanes scaling and GPU memory footprint on H100">
+<rect x="1" y="1" width="1198" height="522" rx="16" fill="#ffffff" stroke="#dbe3ee" stroke-width="1.5"/>
 <rect x="28" y="20" width="26" height="4" rx="2" fill="#06b6d4"/><rect x="53" y="20" width="26" height="4" rx="0" fill="#2563eb"/><rect x="78" y="20" width="26" height="4" rx="2" fill="#7c3aed"/>
 <text x="28" y="45" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="19.5" font-weight="700" fill="#0f172a">Concurrent Speculative Serving (--lanes) &amp; GPU Memory Footprint</text>
 <text x="28" y="66" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="12.2" fill="#475569">Left: aggregate lossless speculative throughput across concurrent lanes (60 mixed prompts) · Right: peak VRAM at --ctx 2048</text>
-<rect x="28" y="86" width="576" height="372" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+<rect x="28" y="86" width="576" height="400" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
 <text x="46" y="112" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="14.2" font-weight="700" fill="#0f172a">Aggregate Throughput vs. Concurrent Lanes (--lanes 1..8)</text>
 <text x="46" y="129" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#64748b">Every lane verifies speculatively in one shared pass with byte-identical output</text>
-<line x1="86" y1="420.0" x2="452" y2="420.0" stroke="#cbd5e1" stroke-width="1"/>
-<text x="78" y="424.0" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#64748b">0</text>
-<line x1="86" y1="360.0" x2="452" y2="360.0" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
-<text x="78" y="364.0" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#64748b">300</text>
-<line x1="86" y1="300.0" x2="452" y2="300.0" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
-<text x="78" y="304.0" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#64748b">600</text>
-<line x1="86" y1="240.0" x2="452" y2="240.0" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
-<text x="78" y="244.0" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#64748b">900</text>
-<line x1="86" y1="180.0" x2="452" y2="180.0" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
-<text x="78" y="184.0" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#64748b">1,200</text>
-<line x1="86.0" y1="150" x2="86.0" y2="420" stroke="#eef2f7" stroke-width="1"/>
-<text x="86.0" y="439" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#334155">1 lane</text>
-<line x1="208.0" y1="150" x2="208.0" y2="420" stroke="#eef2f7" stroke-width="1"/>
-<text x="208.0" y="439" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#334155">2 lanes</text>
-<line x1="330.0" y1="150" x2="330.0" y2="420" stroke="#eef2f7" stroke-width="1"/>
-<text x="330.0" y="439" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#334155">4 lanes</text>
-<line x1="452.0" y1="150" x2="452.0" y2="420" stroke="#eef2f7" stroke-width="1"/>
-<text x="452.0" y="439" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#334155">8 lanes</text>
-<path d="M86.0,266.0 L208.0,222.2 L330.0,196.2 L452.0,182.0" fill="none" stroke="#0284c7" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="86.0" cy="266.0" r="4.2" fill="#ffffff" stroke="#0284c7" stroke-width="2.4"/>
-<text x="86.0" y="257.0" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#0284c7">770</text>
-<circle cx="208.0" cy="222.2" r="4.2" fill="#ffffff" stroke="#0284c7" stroke-width="2.4"/>
-<text x="208.0" y="213.2" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#0284c7">989</text>
-<circle cx="330.0" cy="196.2" r="4.2" fill="#ffffff" stroke="#0284c7" stroke-width="2.4"/>
-<text x="330.0" y="187.2" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#0284c7">1,119</text>
-<circle cx="452.0" cy="182.0" r="4.2" fill="#ffffff" stroke="#0284c7" stroke-width="2.4"/>
-<text x="452.0" y="173.0" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#0284c7">1,190</text>
-<text x="464.0" y="186.0" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#0284c7">Qwen3-8B</text>
-<path d="M86.0,332.6 L208.0,290.6 L330.0,259.0 L452.0,222.8" fill="none" stroke="#ea580c" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="86.0" cy="332.6" r="4.2" fill="#ffffff" stroke="#ea580c" stroke-width="2.4"/>
-<text x="102.0" y="346.6" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#ea580c">437</text>
-<circle cx="208.0" cy="290.6" r="4.2" fill="#ffffff" stroke="#ea580c" stroke-width="2.4"/>
-<text x="224.0" y="305.6" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#ea580c">647</text>
-<circle cx="330.0" cy="259.0" r="4.2" fill="#ffffff" stroke="#ea580c" stroke-width="2.4"/>
-<text x="316.0" y="250.0" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#ea580c">805</text>
-<circle cx="452.0" cy="222.8" r="4.2" fill="#ffffff" stroke="#ea580c" stroke-width="2.4"/>
-<text x="452.0" y="212.8" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#ea580c">986</text>
-<text x="464.0" y="218.8" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#ea580c">Qwen4-35B-A3B</text>
-<path d="M86.0,279.8 L208.0,256.8 L330.0,241.6 L452.0,225.2" fill="none" stroke="#2563eb" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="86.0" cy="279.8" r="4.2" fill="#ffffff" stroke="#2563eb" stroke-width="2.4"/>
-<text x="100.0" y="294.8" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#2563eb">701</text>
-<circle cx="208.0" cy="256.8" r="4.2" fill="#ffffff" stroke="#2563eb" stroke-width="2.4"/>
-<text x="208.0" y="247.8" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#2563eb">816</text>
-<circle cx="330.0" cy="241.6" r="4.2" fill="#ffffff" stroke="#2563eb" stroke-width="2.4"/>
-<text x="330.0" y="232.6" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#2563eb">892</text>
-<circle cx="452.0" cy="225.2" r="4.2" fill="#ffffff" stroke="#2563eb" stroke-width="2.4"/>
-<text x="438.0" y="242.2" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#2563eb">974</text>
-<text x="464.0" y="236.2" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#2563eb">Qwen3.6-35B-A3B</text>
-<path d="M86.0,321.2 L208.0,284.2 L330.0,261.6 L452.0,247.2" fill="none" stroke="#7c3aed" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="86.0" cy="321.2" r="4.2" fill="#ffffff" stroke="#7c3aed" stroke-width="2.4"/>
-<text x="72.0" y="312.2" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#7c3aed">494</text>
-<circle cx="208.0" cy="284.2" r="4.2" fill="#ffffff" stroke="#7c3aed" stroke-width="2.4"/>
-<text x="194.0" y="275.2" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#7c3aed">679</text>
-<circle cx="330.0" cy="261.6" r="4.2" fill="#ffffff" stroke="#7c3aed" stroke-width="2.4"/>
-<text x="344.0" y="277.6" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#7c3aed">792</text>
-<circle cx="452.0" cy="247.2" r="4.2" fill="#ffffff" stroke="#7c3aed" stroke-width="2.4"/>
-<text x="452.0" y="263.2" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#7c3aed">864</text>
-<text x="464.0" y="252.2" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#7c3aed">Muse-1.5-30B</text>
-<path d="M86.0,357.0 L208.0,333.6 L330.0,316.2 L452.0,306.6" fill="none" stroke="#0d9488" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="86.0" cy="357.0" r="4.2" fill="#ffffff" stroke="#0d9488" stroke-width="2.4"/>
-<text x="86.0" y="373.0" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#0d9488">315</text>
-<circle cx="208.0" cy="333.6" r="4.2" fill="#ffffff" stroke="#0d9488" stroke-width="2.4"/>
-<text x="208.0" y="349.6" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#0d9488">432</text>
-<circle cx="330.0" cy="316.2" r="4.2" fill="#ffffff" stroke="#0d9488" stroke-width="2.4"/>
-<text x="330.0" y="332.2" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#0d9488">519</text>
-<circle cx="452.0" cy="306.6" r="4.2" fill="#ffffff" stroke="#0d9488" stroke-width="2.4"/>
-<text x="452.0" y="322.6" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#0d9488">567</text>
-<text x="464.0" y="310.6" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#0d9488">Qwen3.8-27B</text>
-<rect x="620" y="86" width="552" height="372" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+<line x1="86" y1="448.0" x2="452" y2="448.0" stroke="#cbd5e1" stroke-width="1"/>
+<text x="78" y="452.0" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#64748b">0</text>
+<line x1="86" y1="381.5" x2="452" y2="381.5" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+<text x="78" y="385.5" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#64748b">250</text>
+<line x1="86" y1="315.0" x2="452" y2="315.0" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+<text x="78" y="319.0" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#64748b">500</text>
+<line x1="86" y1="248.4" x2="452" y2="248.4" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+<text x="78" y="252.4" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#64748b">750</text>
+<line x1="86" y1="181.9" x2="452" y2="181.9" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+<text x="78" y="185.9" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#64748b">1,000</text>
+<line x1="86.0" y1="150" x2="86.0" y2="448" stroke="#eef2f7" stroke-width="1"/>
+<text x="86.0" y="467" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#334155">1 lane</text>
+<line x1="208.0" y1="150" x2="208.0" y2="448" stroke="#eef2f7" stroke-width="1"/>
+<text x="208.0" y="467" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#334155">2 lanes</text>
+<line x1="330.0" y1="150" x2="330.0" y2="448" stroke="#eef2f7" stroke-width="1"/>
+<text x="330.0" y="467" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#334155">4 lanes</text>
+<line x1="452.0" y1="150" x2="452.0" y2="448" stroke="#eef2f7" stroke-width="1"/>
+<text x="452.0" y="467" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#334155">8 lanes</text>
+<path d="M86.0,331.7 L208.0,275.9 L330.0,233.8 L452.0,185.7" fill="none" stroke="#ea580c" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="86.0" cy="331.7" r="4.2" fill="#ffffff" stroke="#ea580c" stroke-width="2.4"/>
+<text x="108.0" y="335.7" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#ea580c">437</text>
+<circle cx="208.0" cy="275.9" r="4.2" fill="#ffffff" stroke="#ea580c" stroke-width="2.4"/>
+<text x="224.0" y="290.9" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#ea580c">647</text>
+<circle cx="330.0" cy="233.8" r="4.2" fill="#ffffff" stroke="#ea580c" stroke-width="2.4"/>
+<text x="316.0" y="223.8" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#ea580c">805</text>
+<circle cx="452.0" cy="185.7" r="4.2" fill="#ffffff" stroke="#ea580c" stroke-width="2.4"/>
+<text x="452.0" y="175.7" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#ea580c">986</text>
+<text x="464.0" y="180.7" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#ea580c">Qwen4-35B-A3B</text>
+<path d="M86.0,261.5 L208.0,230.9 L330.0,210.7 L452.0,188.8" fill="none" stroke="#2563eb" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="86.0" cy="261.5" r="4.2" fill="#ffffff" stroke="#2563eb" stroke-width="2.4"/>
+<text x="102.0" y="250.5" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#2563eb">701</text>
+<circle cx="208.0" cy="230.9" r="4.2" fill="#ffffff" stroke="#2563eb" stroke-width="2.4"/>
+<text x="208.0" y="221.9" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#2563eb">816</text>
+<circle cx="330.0" cy="210.7" r="4.2" fill="#ffffff" stroke="#2563eb" stroke-width="2.4"/>
+<text x="330.0" y="201.7" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#2563eb">892</text>
+<circle cx="452.0" cy="188.8" r="4.2" fill="#ffffff" stroke="#2563eb" stroke-width="2.4"/>
+<text x="438.0" y="205.8" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#2563eb">974</text>
+<text x="464.0" y="199.8" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#2563eb">Qwen3.6-35B-A3B</text>
+<path d="M86.0,316.6 L208.0,267.3 L330.0,237.3 L452.0,218.1" fill="none" stroke="#7c3aed" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="86.0" cy="316.6" r="4.2" fill="#ffffff" stroke="#7c3aed" stroke-width="2.4"/>
+<text x="102.0" y="305.6" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#7c3aed">494</text>
+<circle cx="208.0" cy="267.3" r="4.2" fill="#ffffff" stroke="#7c3aed" stroke-width="2.4"/>
+<text x="194.0" y="258.3" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#7c3aed">679</text>
+<circle cx="330.0" cy="237.3" r="4.2" fill="#ffffff" stroke="#7c3aed" stroke-width="2.4"/>
+<text x="344.0" y="253.3" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#7c3aed">792</text>
+<circle cx="452.0" cy="218.1" r="4.2" fill="#ffffff" stroke="#7c3aed" stroke-width="2.4"/>
+<text x="452.0" y="234.1" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#7c3aed">864</text>
+<text x="464.0" y="223.1" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#7c3aed">Muse-1.5-30B</text>
+<path d="M86.0,363.1 L208.0,332.0 L330.0,303.8 L452.0,268.1" fill="none" stroke="#db2777" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="86.0" cy="363.1" r="4.2" fill="#ffffff" stroke="#db2777" stroke-width="2.4"/>
+<text x="106.0" y="353.1" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#db2777">319</text>
+<circle cx="208.0" cy="332.0" r="4.2" fill="#ffffff" stroke="#db2777" stroke-width="2.4"/>
+<text x="208.0" y="322.0" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#db2777">436</text>
+<circle cx="330.0" cy="303.8" r="4.2" fill="#ffffff" stroke="#db2777" stroke-width="2.4"/>
+<text x="330.0" y="293.8" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#db2777">542</text>
+<circle cx="452.0" cy="268.1" r="4.2" fill="#ffffff" stroke="#db2777" stroke-width="2.4"/>
+<text x="452.0" y="259.1" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#db2777">676</text>
+<text x="464.0" y="272.1" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#db2777">Inkling-2-Mini</text>
+<path d="M86.0,364.2 L208.0,333.1 L330.0,309.9 L452.0,297.1" fill="none" stroke="#0d9488" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="86.0" cy="364.2" r="4.2" fill="#ffffff" stroke="#0d9488" stroke-width="2.4"/>
+<text x="100.0" y="380.2" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#0d9488">315</text>
+<circle cx="208.0" cy="333.1" r="4.2" fill="#ffffff" stroke="#0d9488" stroke-width="2.4"/>
+<text x="208.0" y="349.1" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#0d9488">432</text>
+<circle cx="330.0" cy="309.9" r="4.2" fill="#ffffff" stroke="#0d9488" stroke-width="2.4"/>
+<text x="330.0" y="325.9" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#0d9488">519</text>
+<circle cx="452.0" cy="297.1" r="4.2" fill="#ffffff" stroke="#0d9488" stroke-width="2.4"/>
+<text x="452.0" y="313.1" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#0d9488">567</text>
+<text x="464.0" y="301.1" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#0d9488">Qwen3.8-27B</text>
+<rect x="620" y="86" width="552" height="400" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
 <text x="638" y="112" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="14.2" font-weight="700" fill="#0f172a">Peak GPU Memory at --ctx 2048 (GiB)</text>
-<text x="638" y="129" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.8" fill="#64748b">3 families fit in 24 GiB · Qwen4 auto-maps 10.7 GiB PLE to 28.9 GiB on &lt;48 GiB GPUs</text>
+<text x="638" y="129" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.8" fill="#64748b">3 of 5 families fit in 24 GiB · Qwen4 auto-maps 10.7 GiB PLE to 28.9 GiB on &lt;48 GiB GPUs</text>
 <rect x="968" y="96" width="74" height="22" rx="6" fill="#ffffff" stroke="#e2e8f0"/>
 <rect x="976" y="102" width="10" height="10" rx="2.5" fill="#38bdf8"/>
 <text x="991" y="111" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="600" fill="#334155">Plain</text>
 <rect x="1050" y="96" width="106" height="22" rx="6" fill="#ffffff" stroke="#e2e8f0"/>
 <rect x="1058" y="102" width="10" height="10" rx="2.5" fill="#2563eb"/>
 <text x="1073" y="111" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="600" fill="#334155">Speculative</text>
-<line x1="804.0" y1="150" x2="804.0" y2="422" stroke="#cbd5e1" stroke-width="1"/>
-<text x="804.0" y="440" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="500" fill="#64748b">0 GiB</text>
-<line x1="890.2" y1="150" x2="890.2" y2="422" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
-<text x="890.2" y="440" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="500" fill="#64748b">12 GiB</text>
-<line x1="976.4" y1="150" x2="976.4" y2="422" stroke="#f59e0b" stroke-width="1.5" stroke-dasharray="4,3"/>
-<text x="976.4" y="440" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" fill="#b45309">24 GiB</text>
-<line x1="1033.8" y1="150" x2="1033.8" y2="422" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
-<text x="1033.8" y="440" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="500" fill="#64748b">32 GiB</text>
-<line x1="1105.6" y1="150" x2="1105.6" y2="422" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
-<text x="1105.6" y="440" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="500" fill="#64748b">42 GiB</text>
-<text x="794" y="175.2" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.6" font-weight="700" fill="#0f172a">Qwen3-8B</text>
-<text x="794" y="190.2" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#0284c7" font-weight="600">805–1,481 tok/s</text>
-<rect x="804" y="161.4" width="45.2" height="14" rx="3.5" fill="#38bdf8"/>
-<text x="855.2" y="172.4" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#1e293b">6.3 GiB</text>
-<rect x="804" y="178.9" width="59.6" height="14" rx="3.5" fill="#2563eb"/>
-<text x="869.6" y="189.9" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#1e293b">8.3 GiB</text>
-<text x="794" y="229.6" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.6" font-weight="700" fill="#0f172a">Qwen3.6-35B-A3B</text>
-<text x="794" y="244.6" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#0284c7" font-weight="600">718–869 tok/s</text>
-<rect x="804" y="215.8" width="158.0" height="14" rx="3.5" fill="#38bdf8"/>
-<text x="968.0" y="226.8" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#1e293b">22.0 GiB</text>
-<rect x="804" y="233.3" width="163.7" height="14" rx="3.5" fill="#2563eb"/>
-<text x="973.7" y="244.3" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#1e293b">22.8 GiB</text>
-<text x="794" y="284.0" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.6" font-weight="700" fill="#0f172a">Muse-Glimmer-1.5-30B</text>
-<text x="794" y="299.0" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#0284c7" font-weight="600">500–710 tok/s</text>
-<rect x="804" y="270.2" width="127.1" height="14" rx="3.5" fill="#38bdf8"/>
-<text x="937.1" y="281.2" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#1e293b">17.7 GiB</text>
-<rect x="804" y="287.8" width="165.2" height="14" rx="3.5" fill="#2563eb"/>
-<text x="975.2" y="298.8" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#1e293b">23.0 GiB</text>
-<text x="794" y="338.4" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.6" font-weight="700" fill="#0f172a">Qwen3.8-27B</text>
-<text x="794" y="353.4" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#0284c7" font-weight="600">312–383 tok/s</text>
-<rect x="804" y="324.6" width="157.3" height="14" rx="3.5" fill="#38bdf8"/>
-<text x="967.3" y="335.6" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#1e293b">21.9 GiB</text>
-<rect x="804" y="342.1" width="181.7" height="14" rx="3.5" fill="#2563eb"/>
-<text x="991.7" y="353.1" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#1e293b">25.3 GiB</text>
-<text x="794" y="392.8" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.6" font-weight="700" fill="#0f172a">Qwen4-35B-A3B*</text>
-<text x="794" y="407.8" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#0284c7" font-weight="600">377–567 tok/s</text>
-<rect x="804" y="379.0" width="204.0" height="14" rx="3.5" fill="#38bdf8"/>
-<text x="1014.0" y="390.0" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#1e293b">28.4 GiB</text>
-<rect x="804" y="396.5" width="207.6" height="14" rx="3.5" fill="#2563eb"/>
-<text x="1017.6" y="407.5" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#1e293b">28.9 GiB</text>
-<text x="28" y="482" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.8" fill="#64748b">*Qwen4: 28.4/28.9 GiB with automatic zero-copy PLE host mapping (&lt;48 GiB GPUs), or 39.1/39.6 GiB all-HBM on 80 GiB · --kv q8 halves KV bytes/tok</text>
+<line x1="804.0" y1="150" x2="804.0" y2="450" stroke="#cbd5e1" stroke-width="1"/>
+<text x="804.0" y="468" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="500" fill="#64748b">0 GiB</text>
+<line x1="890.2" y1="150" x2="890.2" y2="450" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+<text x="890.2" y="468" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="500" fill="#64748b">12 GiB</text>
+<line x1="976.4" y1="150" x2="976.4" y2="450" stroke="#f59e0b" stroke-width="1.5" stroke-dasharray="4,3"/>
+<text x="976.4" y="468" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" fill="#b45309">24 GiB</text>
+<line x1="1033.8" y1="150" x2="1033.8" y2="450" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+<text x="1033.8" y="468" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="500" fill="#64748b">32 GiB</text>
+<line x1="1105.6" y1="150" x2="1105.6" y2="450" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+<text x="1105.6" y="468" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="500" fill="#64748b">42 GiB</text>
+<text x="794" y="178.0" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.6" font-weight="700" fill="#0f172a">Inkling-2-Mini</text>
+<text x="794" y="193.0" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#0284c7" font-weight="600">340–408 tok/s</text>
+<rect x="804" y="165.5" width="125.7" height="13" rx="3.5" fill="#38bdf8"/>
+<text x="935.7" y="176.0" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#1e293b">17.5 GiB</text>
+<rect x="804" y="181.5" width="130.7" height="13" rx="3.5" fill="#2563eb"/>
+<text x="940.7" y="192.0" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#1e293b">18.2 GiB</text>
+<text x="794" y="238.0" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.6" font-weight="700" fill="#0f172a">Muse-Glimmer-1.5-30B</text>
+<text x="794" y="253.0" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#0284c7" font-weight="600">500–710 tok/s</text>
+<rect x="804" y="225.5" width="127.1" height="13" rx="3.5" fill="#38bdf8"/>
+<text x="937.1" y="236.0" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#1e293b">17.7 GiB</text>
+<rect x="804" y="241.5" width="165.2" height="13" rx="3.5" fill="#2563eb"/>
+<text x="975.2" y="252.0" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#1e293b">23.0 GiB</text>
+<text x="794" y="298.0" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.6" font-weight="700" fill="#0f172a">Qwen3.6-35B-A3B</text>
+<text x="794" y="313.0" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#0284c7" font-weight="600">718–869 tok/s</text>
+<rect x="804" y="285.5" width="158.0" height="13" rx="3.5" fill="#38bdf8"/>
+<text x="968.0" y="296.0" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#1e293b">22.0 GiB</text>
+<rect x="804" y="301.5" width="163.7" height="13" rx="3.5" fill="#2563eb"/>
+<text x="973.7" y="312.0" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#1e293b">22.8 GiB</text>
+<text x="794" y="358.0" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.6" font-weight="700" fill="#0f172a">Qwen3.8-27B</text>
+<text x="794" y="373.0" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#0284c7" font-weight="600">312–383 tok/s</text>
+<rect x="804" y="345.5" width="157.3" height="13" rx="3.5" fill="#38bdf8"/>
+<text x="967.3" y="356.0" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#1e293b">21.9 GiB</text>
+<rect x="804" y="361.5" width="181.7" height="13" rx="3.5" fill="#2563eb"/>
+<text x="991.7" y="372.0" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#1e293b">25.3 GiB</text>
+<text x="794" y="418.0" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.6" font-weight="700" fill="#0f172a">Qwen4-35B-A3B*</text>
+<text x="794" y="433.0" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#0284c7" font-weight="600">377–567 tok/s</text>
+<rect x="804" y="405.5" width="204.0" height="13" rx="3.5" fill="#38bdf8"/>
+<text x="1014.0" y="416.0" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#1e293b">28.4 GiB</text>
+<rect x="804" y="421.5" width="207.6" height="13" rx="3.5" fill="#2563eb"/>
+<text x="1017.6" y="432.0" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#1e293b">28.9 GiB</text>
+<text x="28" y="510" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.8" fill="#64748b">*Qwen4: 28.4/28.9 GiB with automatic zero-copy PLE host mapping (&lt;48 GiB GPUs), or 39.1/39.6 GiB all-HBM on 80 GiB · --kv q8 halves KV bytes/tok</text>
 </svg>

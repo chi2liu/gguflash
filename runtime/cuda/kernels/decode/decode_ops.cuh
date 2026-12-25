@@ -212,6 +212,27 @@ __global__ void copy_drafts(const int* dhist, Ctl* tctl, int k) {
   if (threadIdx.x < k) tctl->tok[1 + threadIdx.x] = dhist[(size_t)threadIdx.x * MAXR];
 }
 __device__ __forceinline__ bool better(float v, int i, float bv, int bi) { return v > bv || (v == bv && i < bi); }
+__global__ void argmax1_strided(const float* logits, int Vlim, int Vstride, Best* pb, int nb) {
+  pdl_trigger(); pdl_wait();
+  const int r = blockIdx.x, b = blockIdx.y;
+  float bv = -INFINITY; int bi = 0x7fffffff;
+  for (int i = b * blockDim.x + threadIdx.x; i < Vlim; i += nb * blockDim.x) {
+    float v = logits[(size_t)r * Vstride + i];
+    if (better(v, i, bv, bi)) { bv = v; bi = i; }
+  }
+#pragma unroll
+  for (int o = 16; o > 0; o >>= 1) {
+    float ov = __shfl_xor_sync(0xffffffffu, bv, o); int oi = __shfl_xor_sync(0xffffffffu, bi, o);
+    if (better(ov, oi, bv, bi)) { bv = ov; bi = oi; }
+  }
+  __shared__ float sv[32]; __shared__ int si[32];
+  if ((threadIdx.x & 31) == 0) { sv[threadIdx.x >> 5] = bv; si[threadIdx.x >> 5] = bi; }
+  __syncthreads();
+  if (threadIdx.x == 0) {
+    for (int i = 1; i < (int)(blockDim.x >> 5); i++) if (better(sv[i], si[i], bv, bi)) { bv = sv[i]; bi = si[i]; }
+    pb[r * nb + b] = {bv, bi};
+  }
+}
 __global__ void argmax1(const float* logits, int V, Best* pb, int nb) {
   pdl_trigger(); pdl_wait();
   const int r = blockIdx.x, b = blockIdx.y;

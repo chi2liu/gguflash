@@ -11,18 +11,6 @@ def emit_decode_chart(path):
     W, H = 1200, 1054
     models = [
         {
-            "name": "Qwen3-8B",
-            "meta": "Dense 36L · Q4_K_M · DFlash (16-tok block)",
-            "badge": "Up to 6.2× llama.cpp",
-            "ymax": 1750,
-            "ticks": [0, 500, 1000, 1500],
-            "rows": [
-                ("MT-Bench",  238.0, 429, 343.1, 805,  "1.88×"),
-                ("HumanEval", 238.5, 802, 337.2, 1481, "1.85×"),
-                ("GSM8K",     239.4, 640, 342.1, 977,  "1.53×"),
-            ],
-        },
-        {
             "name": "Qwen3.8-27B",
             "meta": "GDN + Full Attn 64L · UD-Q4_K_M · DFlash 2",
             "badge": "Up to 4.4× llama.cpp",
@@ -70,6 +58,18 @@ def emit_decode_chart(path):
                 ("GSM8K",     169.2, 300.2, 236.2, 551.2, "1.84×"),
             ],
         },
+        {
+            "name": "Inkling-2-Mini",
+            "meta": "24L→48V Loop + RelPos/Conv + 128-Exp MoE · UD-Q4_K_M · DFlash 2",
+            "badge": "Up to 3.2× llama.cpp",
+            "ymax": 490,
+            "ticks": [0, 150, 300, 450],
+            "rows": [
+                ("MT-Bench",  128.9, 197.6, 182.0, 340.0, "1.72×"),
+                ("HumanEval", 128.7, 230.2, 181.3, 408.1, "1.77×"),
+                ("GSM8K",     127.6, 235.1, 183.4, 405.3, "1.72×"),
+            ],
+        },
     ]
 
     p = [
@@ -84,9 +84,9 @@ def emit_decode_chart(path):
     ]
 
     leg = [
-        ("llama.cpp (autoregressive)", "#cbd5e1", 248),
-        ("llama.cpp + DFlash / DFlash 2 (same draft)", "#64748b", 334),
-        ("GGUFlash plain (custom kernels)", "#38bdf8", 268),
+        ("llama.cpp (autoregressive)", "#cbd5e1", 254),
+        ("llama.cpp + DFlash 2 (same draft)", "#64748b", 304),
+        ("GGUFlash plain (custom kernels)", "#38bdf8", 274),
         ("GGUFlash speculative", "#2563eb", 220),
     ]
     p.append(f'<rect x="28" y="77" width="{W-56}" height="32" rx="8" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>')
@@ -103,7 +103,7 @@ def emit_decode_chart(path):
     for m, (px, py) in zip(models, positions):
         p.append(f'<rect x="{px}" y="{py}" width="{pw}" height="{ph}" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>')
         p.append(f'<text x="{px+18}" y="{py+27}" font-family="{FONT}" font-size="15" font-weight="700" fill="#0f172a">{esc(m["name"])}</text>')
-        p.append(f'<text x="{px+18}" y="{py+44}" font-family="{FONT}" font-size="10.6" fill="#64748b">{esc(m["meta"])}</text>')
+        p.append(f'<text x="{px+18}" y="{py+44}" font-family="{FONT}" font-size="10.2" fill="#64748b">{esc(m["meta"])}</text>')
         bw = 154
         bx = px + pw - bw - 16
         p.append(f'<rect x="{bx}" y="{py+14}" width="{bw}" height="24" rx="12" fill="#ecfeff" stroke="#a5f3fc" stroke-width="1"/>')
@@ -156,10 +156,10 @@ def emit_decode_chart(path):
     p.append(f'<text x="{sx+22}" y="{sy+30}" font-family="{FONT}" font-size="15" font-weight="700" fill="#f8fafc">Release Summary Across 5 Model Families</text>')
     p.append(f'<text x="{sx+22}" y="{sy+48}" font-family="{FONT}" font-size="11" fill="#94a3b8">Why custom verify/fold kernels outperform generic graph execution</text>')
     cards = [
-        (sx + 22,  sy + 64,  250, 98, "#38bdf8", "2.2–7.7×",      "vs. llama.cpp Plain",       "Up to 1,481 tok/s on 8B;",      "567–869 tok/s on 30B–35B models"),
-        (sx + 286, sy + 64,  250, 98, "#22d3ee", "1.29–2.11×",    "vs. llama.cpp + DFlash(2)", "Same draft checkpoints;",       "Qwen4-35B-A3B peaks at 2.11×"),
-        (sx + 22,  sy + 172, 250, 98, "#a78bfa", "1.26–1.44×",    "Plain Kernel Advantage",    "Planar int8 TC GEMV + fused",   "GDN, QSA, PLE & DSV4 HC ops"),
-        (sx + 286, sy + 172, 250, 98, "#34d399", "3,600 / 3,600", "Bitwise-Lossless Output",   "Every greedy & sampled run",    "matches plain token-for-token"),
+        (sx + 22,  sy + 64,  250, 98, "#38bdf8", "2.2–7.7×",      "vs. llama.cpp Plain",       "340–869 tok/s across 26B–35B",   "hybrid, MoE & looped GGUF models"),
+        (sx + 286, sy + 64,  250, 98, "#22d3ee", "1.29–2.11×",    "vs. llama.cpp + DFlash 2",  "Same draft checkpoints;",        "1.72–2.11× on Qwen4 & Inkling"),
+        (sx + 22,  sy + 172, 250, 98, "#a78bfa", "1.26–1.44×",    "Plain Kernel Advantage",    "Planar int8 TC GEMV + fused",    "GDN, QSA, PLE, HC & Loop ops"),
+        (sx + 286, sy + 172, 250, 98, "#34d399", "3,600 / 3,600", "Bitwise-Lossless Output",   "Every greedy & sampled run",     "matches plain token-for-token"),
     ]
     for cx0, cy0, cw0, ch0, acc, big, ttl, d1, d2 in cards:
         p.append(f'<rect x="{cx0}" y="{cy0}" width="{cw0}" height="{ch0}" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1"/>')
@@ -169,7 +169,7 @@ def emit_decode_chart(path):
         p.append(f'<text x="{cx0+14}" y="{cy0+81}" font-family="{FONT}" font-size="9.8" fill="#94a3b8">{esc(d2)}</text>')
 
     p.append(f'<text x="28" y="{H-15}" font-family="{FONT}" font-size="11" fill="#64748b">'
-             f'Blue pill badges above GGUFlash speculative bars show speedup over llama.cpp + DFlash(2) running the identical draft checkpoint · Higher is better</text>')
+             f'Blue pill badges above GGUFlash speculative bars show speedup over llama.cpp + DFlash 2 running the identical draft checkpoint · Higher is better</text>')
     p.append("</svg>")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     open(path, "w", encoding="utf-8").write("\n".join(p) + "\n")
@@ -180,14 +180,14 @@ def emit_speedup_chart(path):
     W, H = 1200, 524
     left_rows = [
         ("Muse-Glimmer-1.5-30B", "INT4-Q4_K",  [5.48, 7.61, 7.66]),
-        ("Qwen3-8B",             "Q4_K_M",     [3.38, 6.21, 4.08]),
         ("Qwen3.8-27B",          "UD-Q4_K_M",  [3.55, 3.97, 4.44]),
         ("Qwen3.6-35B-A3B",      "UD-Q4_K_M",  [2.96, 3.35, 3.58]),
         ("Qwen4-35B-A3B",        "UD-Q4_K_M",  [2.23, 3.36, 3.26]),
+        ("Inkling-2-Mini",       "UD-Q4_K_M",  [2.64, 3.17, 3.18]),
     ]
     right_rows = [
         ("Qwen4-35B-A3B",        "DFlash 2",   [1.81, 2.11, 1.84]),
-        ("Qwen3-8B",             "DFlash b16", [1.88, 1.85, 1.53]),
+        ("Inkling-2-Mini",       "DFlash 2",   [1.72, 1.77, 1.72]),
         ("Muse-Glimmer-1.5-30B", "DFlash 2",   [1.77, 1.75, 1.65]),
         ("Qwen3.6-35B-A3B",      "DFlash 2",   [1.65, 1.67, 1.72]),
         ("Qwen3.8-27B",          "DFlash 2",   [1.36, 1.40, 1.29]),
@@ -200,13 +200,13 @@ def emit_speedup_chart(path):
 
     p = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" '
-        f'aria-label="Normalized decode speedup of GGUFlash over llama.cpp plain and llama.cpp + DFlash(2)">',
+        f'aria-label="Normalized decode speedup of GGUFlash over llama.cpp plain and llama.cpp + DFlash 2">',
         f'<rect x="1" y="1" width="{W-2}" height="{H-2}" rx="16" fill="#ffffff" stroke="#dbe3ee" stroke-width="1.5"/>',
         f'<rect x="28" y="20" width="26" height="4" rx="2" fill="#06b6d4"/><rect x="53" y="20" width="26" height="4" rx="0" fill="#2563eb"/><rect x="78" y="20" width="26" height="4" rx="2" fill="#7c3aed"/>',
         f'<text x="28" y="45" font-family="{FONT}" font-size="19" font-weight="700" fill="#0f172a">'
         f'Normalized Speedup on NVIDIA H100 — Total Gain &amp; Same-Draft Engine Gain</text>',
         f'<text x="28" y="66" font-family="{FONT}" font-size="12" fill="#475569">'
-        f'Left: end-to-end speedup over llama.cpp autoregressive · Right: kernel &amp; verify/fold speedup over llama.cpp + DFlash(2) with the same draft</text>',
+        f'Left: end-to-end speedup over llama.cpp autoregressive · Right: kernel &amp; verify/fold speedup over llama.cpp + DFlash 2 with the same draft</text>',
     ]
 
     lx = 842
@@ -219,7 +219,7 @@ def emit_speedup_chart(path):
 
     panels = [
         (28,  86, 558, 400, "Speedup vs. llama.cpp Plain (Autoregressive)", "1.0× = llama.cpp (-fa on -ngl 99)", left_rows,  9.2,  [0, 1, 2, 4, 6, 8]),
-        (614, 86, 558, 400, "Speedup vs. llama.cpp + DFlash(2) (Same Draft)", "1.0× = llama.cpp + DFlash / DFlash 2", right_rows, 2.45, [0, 0.5, 1.0, 1.5, 2.0]),
+        (614, 86, 558, 400, "Speedup vs. llama.cpp + DFlash 2 (Same Draft)", "1.0× = llama.cpp + DFlash 2", right_rows, 2.45, [0, 0.5, 1.0, 1.5, 2.0]),
     ]
 
     for px, py, pw, ph, title, sub, rows, xmax, ticks in panels:
@@ -245,7 +245,7 @@ def emit_speedup_chart(path):
             p.append(f'<text x="{xx:.1f}" y="{gy1+17}" text-anchor="middle" font-family="{FONT}" font-size="10.5" font-weight="{fw}" fill="{fc}">{lbl}</text>')
 
         row_h = gh / len(rows)
-        bar_h = 13
+        bar_h = 12.5
         gap = 3
         cluster_h = 3 * bar_h + 2 * gap
 
@@ -269,7 +269,7 @@ def emit_speedup_chart(path):
 
 
 def emit_scaling_chart(path):
-    W, H = 1200, 496
+    W, H = 1200, 524
     p = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" '
         f'aria-label="Concurrent speculative lanes scaling and GPU memory footprint on H100">',
@@ -281,7 +281,7 @@ def emit_scaling_chart(path):
         f'Left: aggregate lossless speculative throughput across concurrent lanes (60 mixed prompts) · Right: peak VRAM at --ctx 2048</text>',
     ]
 
-    px, py, pw, ph = 28, 86, 576, 372
+    px, py, pw, ph = 28, 86, 576, 400
     p.append(f'<rect x="{px}" y="{py}" width="{pw}" height="{ph}" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>')
     p.append(f'<text x="{px+18}" y="{py+26}" font-family="{FONT}" font-size="14.2" font-weight="700" fill="#0f172a">Aggregate Throughput vs. Concurrent Lanes (--lanes 1..8)</text>')
     p.append(f'<text x="{px+18}" y="{py+43}" font-family="{FONT}" font-size="11" fill="#64748b">Every lane verifies speculatively in one shared pass with byte-identical output</text>')
@@ -289,9 +289,9 @@ def emit_scaling_chart(path):
     gx0, gx1 = px + 58, px + pw - 152
     gy0, gy1 = py + 64, py + ph - 38
     gw, gh = gx1 - gx0, gy1 - gy0
-    ymax = 1350
+    ymax = 1120
 
-    for tk in [0, 300, 600, 900, 1200]:
+    for tk in [0, 250, 500, 750, 1000]:
         yy = gy1 - (tk / ymax) * gh
         dash = "" if tk == 0 else ' stroke-dasharray="3,3"'
         stroke = "#cbd5e1" if tk == 0 else "#e2e8f0"
@@ -306,11 +306,11 @@ def emit_scaling_chart(path):
 
     # Per-point (dx, dy) offsets and end_dy tuned so all 5 trajectories stay cleanly separated
     series = [
-        ("Qwen3-8B",        "#0284c7", [770, 989, 1119, 1190], [(0, -9),   (0, -9),   (0, -9),   (0, -9)],   4),
-        ("Qwen4-35B-A3B",   "#ea580c", [437, 647, 805,  986],  [(16, 14),  (16, 15),  (-14, -9), (0, -10)],  -4),
-        ("Qwen3.6-35B-A3B", "#2563eb", [701, 816, 892,  974],  [(14, 15),  (0, -9),   (0, -9),   (-14, 17)], 11),
-        ("Muse-1.5-30B",    "#7c3aed", [494, 679, 792,  864],  [(-14, -9), (-14, -9), (14, 16),  (0, 16)],   5),
-        ("Qwen3.8-27B",     "#0d9488", [315, 432, 519,  567],  [(0, 16),   (0, 16),   (0, 16),   (0, 16)],   4),
+        ("Qwen4-35B-A3B",   "#ea580c", [437, 647, 805,  986],  [(22, 4),   (16, 15),  (-14, -10), (0, -10)],  -5),
+        ("Qwen3.6-35B-A3B", "#2563eb", [701, 816, 892,  974],  [(16, -11), (0, -9),   (0, -9),    (-14, 17)], 11),
+        ("Muse-1.5-30B",    "#7c3aed", [494, 679, 792,  864],  [(16, -11), (-14, -9), (14, 16),   (0, 16)],   5),
+        ("Inkling-2-Mini",  "#db2777", [319, 436, 542,  676],  [(20, -10), (0, -10),  (0, -10),   (0, -9)],   4),
+        ("Qwen3.8-27B",     "#0d9488", [315, 432, 519,  567],  [(14, 16),  (0, 16),   (0, 16),    (0, 16)],   4),
     ]
     for name, col, vals, offsets, end_dy in series:
         pts = [(gx0 + (i / 3.0) * gw, gy1 - (v / ymax) * gh) for i, v in enumerate(vals)]
@@ -322,10 +322,10 @@ def emit_scaling_chart(path):
         lx_end, ly_end = pts[-1]
         p.append(f'<text x="{lx_end+12:.1f}" y="{ly_end+end_dy:.1f}" font-family="{FONT}" font-size="10.8" font-weight="700" fill="{col}">{esc(name)}</text>')
 
-    rx, ry, rw, rh = 620, 86, 552, 372
+    rx, ry, rw, rh = 620, 86, 552, 400
     p.append(f'<rect x="{rx}" y="{ry}" width="{rw}" height="{rh}" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>')
     p.append(f'<text x="{rx+18}" y="{ry+26}" font-family="{FONT}" font-size="14.2" font-weight="700" fill="#0f172a">Peak GPU Memory at --ctx 2048 (GiB)</text>')
-    p.append(f'<text x="{rx+18}" y="{ry+43}" font-family="{FONT}" font-size="10.8" fill="#64748b">3 families fit in 24 GiB · Qwen4 auto-maps 10.7 GiB PLE to 28.9 GiB on &lt;48 GiB GPUs</text>')
+    p.append(f'<text x="{rx+18}" y="{ry+43}" font-family="{FONT}" font-size="10.8" fill="#64748b">3 of 5 families fit in 24 GiB · Qwen4 auto-maps 10.7 GiB PLE to 28.9 GiB on &lt;48 GiB GPUs</text>')
 
     p.append(f'<rect x="{rx+rw-204}" y="{ry+10}" width="74" height="22" rx="6" fill="#ffffff" stroke="#e2e8f0"/>')
     p.append(f'<rect x="{rx+rw-196}" y="{ry+16}" width="10" height="10" rx="2.5" fill="#38bdf8"/>')
@@ -352,15 +352,15 @@ def emit_scaling_chart(path):
         p.append(f'<text x="{xx:.1f}" y="{my1+18}" text-anchor="middle" font-family="{FONT}" font-size="10.2" font-weight="{fw}" fill="{fc}">{lbl}</text>')
 
     mem_rows = [
-        ("Qwen3-8B",             "805–1,481 tok/s", 6.3,  8.3),
-        ("Qwen3.6-35B-A3B",      "718–869 tok/s",   22.0, 22.8),
+        ("Inkling-2-Mini",       "340–408 tok/s",   17.5, 18.2),
         ("Muse-Glimmer-1.5-30B", "500–710 tok/s",   17.7, 23.0),
+        ("Qwen3.6-35B-A3B",      "718–869 tok/s",   22.0, 22.8),
         ("Qwen3.8-27B",          "312–383 tok/s",   21.9, 25.3),
         ("Qwen4-35B-A3B*",       "377–567 tok/s",   28.4, 28.9),
     ]
     row_h = mh / len(mem_rows)
-    bh = 14
-    gap = 3.5
+    bh = 13
+    gap = 3
     for i, (mname, mspd, vp, vs) in enumerate(mem_rows):
         rcy = my0 + (i + 0.5) * row_h
         p.append(f'<text x="{mx0-10}" y="{rcy-2:.1f}" text-anchor="end" font-family="{FONT}" font-size="11.6" font-weight="700" fill="#0f172a">{esc(mname)}</text>')
@@ -370,7 +370,7 @@ def emit_scaling_chart(path):
             bw_px = (val / mmax) * mw
             yy = y0 + b_i * (bh + gap)
             p.append(f'<rect x="{mx0}" y="{yy:.1f}" width="{bw_px:.1f}" height="{bh}" rx="3.5" fill="{col}"/>')
-            p.append(f'<text x="{mx0 + bw_px + 6:.1f}" y="{yy + 11:.1f}" font-family="{FONT}" font-size="10" font-weight="700" fill="#1e293b">{val:.1f} GiB</text>')
+            p.append(f'<text x="{mx0 + bw_px + 6:.1f}" y="{yy + 10.5:.1f}" font-family="{FONT}" font-size="10" font-weight="700" fill="#1e293b">{val:.1f} GiB</text>')
 
     p.append(f'<text x="28" y="{H-14}" font-family="{FONT}" font-size="10.8" fill="#64748b">'
              f'*Qwen4: 28.4/28.9 GiB with automatic zero-copy PLE host mapping (&lt;48 GiB GPUs), or 39.1/39.6 GiB all-HBM on 80 GiB · --kv q8 halves KV bytes/tok</text>')

@@ -15,6 +15,7 @@ template <class E, class DF> struct ServeHybrid {   // E: the family engine, DF:
   size_t kv_bytes(int L) const { return n_attn() * 2 * kv_snap_bytes(e.m.kvq8, Q_NKV, Q_HD, L); }
   std::function<size_t(int)> extra_snap_bytes;
   std::function<void(char*&, int, bool)> extra_copy_state;
+  std::function<int(int, int, int*)> custom_draft_step;
   size_t draft_bytes(int L) const { return D.L.size() * 2 * (size_t)DF::NKV * L * HD * 2; }
   size_t gdn_bytes() const { return (size_t)e.m.ngdn * ((size_t)G_HV * 128 * 128 * 4 + (size_t)G_CH * 3 * 4); }
   size_t snap_bytes(int L) const { return kv_bytes(L) + draft_bytes(L) + gdn_bytes() + (extra_snap_bytes ? extra_snap_bytes(L) : 0); }
@@ -115,9 +116,16 @@ template <class E, class DF> struct ServeHybrid {   // E: the family engine, DF:
         while (a < nd && d[a] == out[a]) a++;
         for (int i = 0; i <= a; i++) acc[i] = out[i];
       } else {
-        e.ctl_consecutive(pos, &anchor, 1); D.run_block(e, pos, anchor);
-        const int B = D.blk; CK(cudaGraphLaunch(e.graph(B, 8), e.st));
-        CK(cudaMemcpyAsync(ho_t, e.b.out, B * 4, cudaMemcpyDeviceToHost, e.st)); CK(cudaMemcpyAsync(ho_d, D.dout, (B - 1) * 4, cudaMemcpyDeviceToHost, e.st));
+        int B = D.blk;
+        if (custom_draft_step) {
+          B = custom_draft_step(pos, anchor, ho_d);
+          CK(cudaGraphLaunch(e.graph(B, 8), e.st));
+          CK(cudaMemcpyAsync(ho_t, e.b.out, B * 4, cudaMemcpyDeviceToHost, e.st));
+        } else {
+          e.ctl_consecutive(pos, &anchor, 1); D.run_block(e, pos, anchor);
+          CK(cudaGraphLaunch(e.graph(B, 8), e.st));
+          CK(cudaMemcpyAsync(ho_t, e.b.out, B * 4, cudaMemcpyDeviceToHost, e.st)); CK(cudaMemcpyAsync(ho_d, D.dout, (B - 1) * 4, cudaMemcpyDeviceToHost, e.st));
+        }
         CK(cudaStreamSynchronize(e.st));
         while (a < B - 1 && ho_d[a] == ho_t[a]) a++;
         for (int i = 0; i <= a; i++) acc[i] = ho_t[i];

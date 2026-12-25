@@ -24,7 +24,7 @@ MAPTO     ?= /build
 CMAP      := -ffile-prefix-map=$(MAPFROM)=$(MAPTO) -fmacro-prefix-map=$(MAPFROM)=$(MAPTO)
 NVCMAP    := -Xcompiler -ffile-prefix-map=$(MAPFROM)=$(MAPTO),-fmacro-prefix-map=$(MAPFROM)=$(MAPTO)
 NVFLAGS   ?= -O3 -std=c++17 $(GENCODE) -Xcompiler -fopenmp $(NVCMAP) -I runtime
-MODELS    := qwen3 qwen35 qwen35moe muse_glimmer qwen4exp
+MODELS    := qwen3 qwen35 qwen35moe muse_glimmer qwen4exp inkling2_loop
 OBJS      := $(BUILD)/main.o $(foreach m,$(MODELS),$(BUILD)/$(m).o)
 HEADERS   := $(shell find runtime -type f ! -name '*.cu' ! -name main.cpp)     # every header: any change rebuilds all model translation units
 

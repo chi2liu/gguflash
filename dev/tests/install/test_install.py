@@ -1,11 +1,12 @@
 """Unit tests for the launcher and server helpers (no GPU, no network)."""
-import importlib.util, json, os, struct, tempfile, unittest
+import asyncio, importlib.util, json, os, struct, tempfile, types, unittest
 
 from unittest import mock
 
 from install import families, gguf, gpu, hub
-from server.images import muse_resize
-from server.output import OutputParser, MuseOutputParser, ToolStreamer
+from server.frontend import Server
+from server.images import inkling_resize, muse_resize
+from server.output import InklingOutputParser, MuseOutputParser, OutputParser, ToolStreamer
 
 def _s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
 
@@ -19,7 +20,7 @@ def make_gguf(path, arch, hidden, blocks):
 class T(unittest.TestCase):
     def test_describe_and_family(self):
         with tempfile.TemporaryDirectory() as d:
-            for arch, hidden, fam in (("qwen3", 4096, "8"), ("qwen35", 5120, "27"), ("qwen35moe", 2048, "36"), ("muse-glimmer", 6656, "muse"), ("qwen4exp", 2048, "qwen4")):
+            for arch, hidden, fam in (("qwen3", 4096, "8"), ("qwen35", 5120, "27"), ("qwen35moe", 2048, "36"), ("muse-glimmer", 6656, "muse"), ("qwen4exp", 2048, "qwen4"), ("inkling2_loop", 2304, "inkling")):
                 p = os.path.join(d, arch + ".gguf"); make_gguf(p, arch, hidden, 10)
                 self.assertEqual(gguf.describe(p), {"arch": arch, "embedding_length": hidden, "block_count": 10})
                 self.assertEqual(gguf.family_of(p), fam)
@@ -38,7 +39,7 @@ class T(unittest.TestCase):
     def test_draft_table(self):
         self.assertEqual(
             {f.draft_repo for f in families.FAMILIES},
-            {"z-lab/Qwen3-8B-DFlash-b16", "incoai/Qwen3.8-27B-DFlash2", "incoai/Qwen3.6-35B-A3B-DFlash2", "meta-models/Muse-Glimmer-1.5-30B-assistant", "incoai/Qwen4-35B-A3B-DFlash2"},
+            {"z-lab/Qwen3-8B-DFlash-b16", "incoai/Qwen3.8-27B-DFlash2", "incoai/Qwen3.6-35B-A3B-DFlash2", "meta-models/Muse-Glimmer-1.5-30B-assistant", "incoai/Qwen4-35B-A3B-DFlash2", "incoai/Inkling-2-Mini-DFlash2"},
         )
 
     def test_gguf_pick_shards_and_dflash_filter(self):
@@ -169,6 +170,80 @@ class T(unittest.TestCase):
         segs_on = p_on.feed("Step 1</think>\n\n42") + p_on.feed("", final=True)
         self.assertEqual("".join(t for k, t in segs_on if k == "reasoning"), "Step 1")
         self.assertEqual("".join(t for k, t in segs_on if k == "content"), "42")
+
+    def test_inkling_output_parser_and_tool_streamer(self):
+        raw = (
+            "<|message_model|><|content_thinking|>Check weather in Tokyo and Osaka.<|end_message|>"
+            "<|message_model|><|content_text|>Looking up both cities.<|end_message|>"
+            '<|message_model|>get_weather<|content_invoke_tool_json|>{"name":"get_weather","args":{"city":"Tokyo","days":3}}<|end_message|>'
+            '<|message_model|>get_weather<|content_invoke_tool_json|>{"name":"get_weather","args":{"city":"Osaka"}}<|end_message|>'
+            "<|content_model_end_sampling|>"
+        )
+        p = InklingOutputParser(False); ts = ToolStreamer(); r_out = []; c_out = []; streamed = {}
+        for ch in raw:
+            for kind, t in p.feed(ch):
+                (r_out if kind == "reasoning" else c_out).append(t)
+            for d in ts.update(p.tool):
+                i = d["index"]
+                streamed.setdefault(i, {"name": "", "args": ""})
+                if d["function"].get("name"): streamed[i]["name"] += d["function"]["name"]
+                if d["function"].get("arguments"): streamed[i]["args"] += d["function"]["arguments"]
+        for kind, t in p.feed("", final=True):
+            (r_out if kind == "reasoning" else c_out).append(t)
+        self.assertEqual("".join(r_out), "Check weather in Tokyo and Osaka.")
+        self.assertEqual("".join(c_out), "Looking up both cities.")
+        calls = p.tool_calls()
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0]["function"]["name"], "get_weather")
+        self.assertEqual(json.loads(calls[0]["function"]["arguments"]), {"city": "Tokyo", "days": 3})
+        self.assertEqual(json.loads(calls[1]["function"]["arguments"]), {"city": "Osaka"})
+        self.assertEqual(streamed[0]["name"], "get_weather")
+        self.assertEqual(json.loads(streamed[0]["args"]), {"city": "Tokyo", "days": 3})
+        self.assertEqual(json.loads(streamed[1]["args"]), {"city": "Osaka"})
+
+        # Direct content-prefilled mode (thinking off)
+        p2 = InklingOutputParser(in_content=True)
+        segs = []
+        for ch in "42<|end_message|><|content_model_end_sampling|>": segs += p2.feed(ch)
+        segs += p2.feed("", final=True)
+        self.assertEqual("".join(t for k, t in segs if k == "content"), "42")
+
+        # Forced tool_choice prefill mode
+        p3 = InklingOutputParser(False)
+        p3.feed('<|message_model|><|content_thinking|><|end_message|><|message_model|>get_weather<|content_invoke_tool_json|>{"name":"get_weather","args":{')
+        p3.feed('"city":"Kyoto"}}<|end_message|><|content_model_end_sampling|>', final=True)
+        self.assertEqual(json.loads(p3.tool_calls()[0]["function"]["arguments"]), {"city": "Kyoto"})
+
+    def test_inkling_resize(self):
+        self.assertEqual(inkling_resize(300, 200, 1048576), (320, 200))
+        self.assertEqual(inkling_resize(640, 480, 1048576), (640, 480))
+        h, w = inkling_resize(4032, 3024, 1048576)
+        self.assertEqual((h % 40, w % 40), (0, 0))
+        self.assertLessEqual((h // 40) * (w // 40), 1048576 // 1600)
+
+    def test_inkling_cache_points_across_thinking_effort(self):
+        sys_txt = "S" * 48
+        sys_block = f"<|begin_of_text|><|message_system|><|content_text|>{sys_txt}<|end_message|>"
+        def fake_post(path, d):
+            if path == "/apply-template":
+                eff = "none" if d.get("chat_template_kwargs", {}).get("enable_thinking") is False else "high"
+                return {"prompt": sys_block + f"<|message_system|><|content_text|>Thinking effort level: {eff}<|end_message|><|message_model|><|content_thinking|>"}
+            if path == "/tokenize":
+                return {"tokens": list(d["content"].encode())}
+            raise AssertionError(path)
+        args = types.SimpleNamespace(family="inkling", served_model_name="inkling", default_temperature=0.6)
+        side = types.SimpleNamespace(post=fake_post)
+        msgs = [{"role": "system", "content": sys_txt}, {"role": "user", "content": "Hi"}]
+        full_off = list((sys_block + "<|message_system|><|content_text|>Thinking effort level: none<|end_message|><|message_user|><|content_text|>Hi<|end_message|>").encode())
+        full_on = list((sys_block + "<|message_system|><|content_text|>Thinking effort level: high<|end_message|><|message_user|><|content_text|>Hi<|end_message|>").encode())
+        async def run():
+            srv = Server(args, side, None)
+            cp_off = await srv.cache_points(msgs, None, {"enable_thinking": False}, full_off)
+            cp_on = await srv.cache_points(msgs, None, {"enable_thinking": True}, full_on)
+            return cp_off, cp_on
+        cp_off, cp_on = asyncio.run(run())
+        self.assertEqual(cp_off, [len(sys_block.encode())])
+        self.assertEqual(cp_off, cp_on)
 
 if __name__ == "__main__":
     unittest.main()
