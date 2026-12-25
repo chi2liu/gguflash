@@ -14,7 +14,7 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 IMG_CU12=pytorch/manylinux2_28-builder@sha256:2d4458e8d76070be28ce01abbb0368c977b152945d449a005071bef836714673   # cuda12.6
 IMG_CU13=pytorch/manylinux2_28-builder@sha256:a793c119af703f065f29e6cfdc7f107c1190bec9170e0bcd135facdeff82ebdd   # cuda13.0
 LLAMA_CPP_REPO=https://github.com/ggml-org/llama.cpp
-LLAMA_CPP_COMMIT=20dfac56581d693f902426bcc1bdf1e38a7283ac     # llama.cpp commit with muse-glimmer and qwen4exp tokenizer and chat-template support
+LLAMA_CPP_COMMIT=20dfac56581d693f902426bcc1bdf1e38a7283ac     # llama.cpp commit with muse-glimmer, qwen4exp and inkling2_loop tokenizer and chat-template support
 PLAT=manylinux_2_28_x86_64
 PY=/opt/python/cp311-cp311/bin/python
 

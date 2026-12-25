@@ -7,7 +7,7 @@ The kernels use warp-level `mma.sync` (int8 `m16n8k32`, f16/bf16 `m16n8k16`), `l
 
 * **Shared memory per CTA.** The prefill kernels use large dynamic shared-memory tiles (the flash prefill kernel asks for 33 KiB per CTA and more elsewhere); parts with less shared memory (sm_86/sm_89: 100 KiB per SM) need the tile sizes in `cuda/kernels/prefill/` and `model/*/prefill.cuh` checked.
 * **Occupancy-sensitive launch bounds.** `attn_flash` uses `__launch_bounds__(32 * (Q_NH / Q_NKV), 1)`; the GEMV warp counts (`GGUFLASH_NW`, `GGUFLASH_NWD`) were tuned on H100 and RTX PRO 6000 and may deserve a sweep on a new part.
-* **Memory.** 24 GB parts hold the 8B, 35B-A3B and Muse-30B models with speculation at `--ctx 2048`, and the 27B model in plain mode; 32 GB parts also hold Qwen4-35B-A3B with speculation via zero-copy host-mapped PLE.
+* **Memory.** 24 GB parts hold the 8B, Inkling-2-Mini, 35B-A3B and Muse-30B models with speculation at `--ctx 2048`, and the 27B model in plain mode; 32 GB parts also hold Qwen4-35B-A3B with speculation via zero-copy host-mapped PLE.
 * **Numerics.** The determinism rules ([internals.md](internals.md)) do not depend on the architecture, so the equality gate applies unchanged ([validate.md](validate.md)); outputs may differ *between* architectures only where the hardware's `mma` accumulation order differs.
 
 Validation status: sm_90 is gated in full; sm_120 builds and passes a smoke run (see [validate.md](validate.md)); sm_89 compiles; other targets are untested.

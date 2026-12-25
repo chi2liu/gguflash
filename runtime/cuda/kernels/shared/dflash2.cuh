@@ -259,11 +259,11 @@ __global__ void __launch_bounds__(1024) sel_hs(const float* dx, const float* fno
 
 // Single-pass register-cached top-16 logits per shard (1 global read pass instead of 17).
 static constexpr int SELSH = 32;
-__global__ void __launch_bounds__(512) sel_top16_part(const float* logits, int V, float* pv, int* pi) {
+__global__ void __launch_bounds__(512) sel_top16_part(const float* logits, int Vlim, int Vstride, float* pv, int* pi) {
   pdl_trigger(); pdl_wait();
   const int r = blockIdx.x + 1, sh = blockIdx.y, tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
-  const int lo = (int)((long long)V * sh / SELSH), hi = (int)((long long)V * (sh + 1) / SELSH);
-  const float* L = logits + (size_t)r * V;
+  const int lo = (int)((long long)Vlim * sh / SELSH), hi = (int)((long long)Vlim * (sh + 1) / SELSH);
+  const float* L = logits + (size_t)r * Vstride;
   __shared__ float wv[16]; __shared__ int wi[16]; __shared__ int win_i;
   float lv[16]; int li[16];
   float bv = -INFINITY; int bi = 0x7fffffff;
@@ -415,6 +415,8 @@ template <class T, class = void> struct df_causal_tr { static constexpr int v = 
 template <class T> struct df_causal_tr<T, std::void_t<decltype(T::D_CAUSAL)>> { static constexpr int v = T::D_CAUSAL; };
 template <class T, class = void> struct df_sw_tr { static constexpr int v = 2048; };
 template <class T> struct df_sw_tr<T, std::void_t<decltype(T::D_SW)>> { static constexpr int v = T::D_SW; };
+template <class T, class Mod, class = void> struct df_vlim_tr { static int get(const Mod& m) { return m.V; } };
+template <class T, class Mod> struct df_vlim_tr<T, Mod, std::void_t<decltype(T::vocab_limit(std::declval<const Mod&>()))>> { static int get(const Mod& m) { return T::vocab_limit(m); } };
 
 template <int D_NKV>
 __global__ void dctx_store_t(const float* kc, const float* vc, const float* kn, half* Kc, half* Vc, const DCtl* dc, int maxctx, float base, float eps) {
@@ -708,15 +710,16 @@ struct DFlash2 {
       if constexpr (D_H % 1024 == 0) { g_kid = 1; launch(rmsnorm_quant<D_H / 1024>, nprop, 1024, st, (const float*)(dx + D_H), (const float*)fnorm, b.xB, b.xsc, eps); }
       else { constexpr int NW = (D_H / 256 <= 32) ? (D_H / 256) : 16; g_kid = 1; launch(rmsnorm_quant_n<NW, (D_H / 32) / NW>, nprop, NW * 32, st, (const float*)(dx + D_H), (const float*)fnorm, b.xB, b.xsc, eps); }
     }
+    const int Vlim = df_vlim_tr<Cfg, Mod>::get(m);
     gemv(nprop, b.xB, b.xsc, D_H, {mkseg(m.head, b.logits + m.V, m.V, 0)}, st);
     if (!sel) {
-      g_kid = 7; launch(argmax1, dim3(nprop, NB), 256, st, (const float*)(b.logits + m.V), m.V, b.pb, NB);
+      g_kid = 7; launch(argmax1_strided, dim3(nprop, NB), 256, st, (const float*)(b.logits + m.V), Vlim, m.V, b.pb, NB);
       g_kid = 8; launch(argmax2, nprop, 32, st, (const Best*)b.pb, NB, b.out, b.ctl, b.hist, 0);
       g_kid = 9; launch(dflash_finish_from0, 1, 32, st, (const int*)b.out, b.ctl, dout, nprop);
     } else {
       float lscale = 1.f, lcap = 0.f; Cfg::logit_xform(m, lscale, lcap);
       g_kid = 9; launch(sel_hs<Dd>, dim3(nprop, 8), 1024, st, (const float*)(dx + D_H), (const float*)fnorm, (const float*)selW, selhs + 256, eps);
-      g_kid = 9; launch(sel_top16_part, dim3(nprop, SELSH), 512, st, (const float*)b.logits, m.V, selpv, selpi);
+      g_kid = 9; launch(sel_top16_part, dim3(nprop, SELSH), 512, st, (const float*)b.logits, Vlim, m.V, selpv, selpi);
       g_kid = 9; launch(sel_top16_merge, nprop, 512, st, (const float*)selpv, (const int*)selpi, selcand, selcandv);
       g_kid = 9; launch(sel_chain, 1, 512, st, (const int*)selcand, (const float*)selcandv, (const float*)selhs, (const uint16_t*)selPred, (const uint16_t*)selSucc, b.ctl, dout, selstat, nprop, lscale, lcap);
     }

@@ -22,7 +22,7 @@ struct MSeg { int fmt, N, block0, ldo, mode; const void *p0, *p1, *p2, *p3; floa
 struct MArgs { const int8_t* xB; const float2* xsc; int K, R, nseg; MSeg seg[4]; };
 // MoE variant (gemv_mma<..., true>): grid.y = route; every segment reads its expert id from device memory (eidx[route]), offsets the weight pointers by expert * es[i],
 // the activation tile by (route / xdiv) * xoff/soff (xB bytes / xsc float2 elements) and the output by route * ooff. Kept separate so the dense kernels' parameter block stays small.
-struct MSegX : MSeg { const int* eidx; long es[4]; long xoff, soff, ooff; int xdiv; };
+struct MSegX : MSeg { const int* eidx; long es[4]; long xoff, soff, ooff; int xdiv; const float* escale = nullptr; };
 struct MArgsX { const int8_t* xB; const float2* xsc; int K, R, nseg; MSegX seg[4]; };
 
 __device__ __forceinline__ void mma_k32(int* c, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t b0, uint32_t b1) {
@@ -48,6 +48,25 @@ __device__ __forceinline__ int2 tab16_iq4nl(uint32_t q4) {
     tmp[i] = __byte_perm(lo, hi, sel >> sh);
   }
   return make_int2((int)__byte_perm(tmp[0], tmp[1], 0x6420), (int)__byte_perm(tmp[0], tmp[1], 0x7531));
+}
+__device__ __forceinline__ int2 tab16_nvfp4(uint32_t q4) {
+  const uint32_t T0 = kvw(0, 1, 2, 3), T1 = kvw(4, 6, 8, 12), T2 = kvw(0, -1, -2, -3), T3 = kvw(-4, -6, -8, -12);
+  const uint32_t sel = 0x32103210u | ((q4 & 0x88888888u) >> 1), q7 = q4 & 0x77777777u;
+  uint32_t tmp[2];
+#pragma unroll
+  for (int i = 0; i < 2; i++) {
+    const uint32_t sh = 16 * i;
+    const uint32_t lo = __byte_perm(T0, T1, q7 >> sh), hi = __byte_perm(T2, T3, q7 >> sh);
+    tmp[i] = __byte_perm(lo, hi, sel >> sh);
+  }
+  return make_int2((int)__byte_perm(tmp[0], tmp[1], 0x6420), (int)__byte_perm(tmp[0], tmp[1], 0x7531));
+}
+__host__ __device__ __forceinline__ float ue4m3_f(uint8_t x) {
+  if (x == 0u || x == 0x7Fu) return 0.f;
+  const uint32_t exp = (x >> 3) & 0xFu, man = x & 0x7u;
+  if (exp == 0u) return (float)man * (1.0f / 1024.0f);
+  const uint32_t bits = ((exp + 119u) << 23) | (man << 20);
+  float f; memcpy(&f, &bits, 4); return f;
 }
 __device__ __forceinline__ uint32_t spread4(uint32_t n) { return (n * 0x00204081u) & 0x01010101u; }   // 4 bits -> bit 0 of each of 4 bytes
 __device__ __forceinline__ void mma_k16(int* c, uint32_t a0, uint32_t a1, uint32_t b0) {
@@ -179,6 +198,40 @@ __global__ void __launch_bounds__(NW * 32) gemv_mma(MArgs a) {
           acc[n][1] += xv.z * Af * (float)c[1];
           acc[n][2] += xv.x * Ag * (float)c[2];
           acc[n][3] += xv.z * Ag * (float)c[3];
+        }
+      }
+    }
+  } else if (s.fmt == F_NVFP4) {
+    const uint4* qs = (const uint4*)s.p0; const uint4* dp = (const uint4*)s.p1;
+    for (int sb = warp; sb < nsb; sb += NW) {
+      const size_t base = (size_t)tile * nsb + sb;
+      const uint4 sG = __ldg(dp + base * 16 + g), sG8 = __ldg(dp + base * 16 + g + 8);
+      uint4 Wp = __ldg(qs + (base * 4) * 32 + lane);
+      if (first) { pdl_wait(); first = false; }
+#pragma unroll
+      for (int q4 = 0; q4 < 4; q4++) {
+        const uint4 W = q4 == 0 ? Wp : __ldg(qs + (base * 4 + q4) * 32 + lane);
+#pragma unroll
+        for (int up = 0; up < 2; up++) {
+          const int2 av = tab16_nvfp4(up ? W.z : W.x), bv = tab16_nvfp4(up ? W.w : W.y);
+#pragma unroll
+          for (int hl = 0; hl < 2; hl++) {
+            const int st = q4 * 4 + up * 2 + hl;
+            const uint32_t a0 = (uint32_t)(hl ? av.y : av.x), a1 = (uint32_t)(hl ? bv.y : bv.x);
+            const float Rg = ue4m3_f((uint8_t)sel_byte(sG, st)), Rg8 = ue4m3_f((uint8_t)sel_byte(sG8, st));
+            const int group = sb * 8 + (st >> 1);
+#pragma unroll
+            for (int n = 0; n < NT; n++) {
+              const uint32_t b = *((const uint32_t*)a.xB + (((size_t)n * ngroups + group) * 32 + lane) * 2 + (st & 1));
+              const float4 xv = *((const float4*)a.xsc + ((size_t)n * ngroups + group) * 4 + t4);
+              int c[4];
+              mma_k16(c, a0, a1, b);
+              acc[n][0] += xv.x * Rg * (float)c[0];
+              acc[n][1] += xv.z * Rg * (float)c[1];
+              acc[n][2] += xv.x * Rg8 * (float)c[2];
+              acc[n][3] += xv.z * Rg8 * (float)c[3];
+            }
+          }
         }
       }
     }

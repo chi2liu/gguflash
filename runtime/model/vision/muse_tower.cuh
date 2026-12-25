@@ -4,6 +4,7 @@
 // 1-indexed adjacent-pair 2D axial RoPE (col+1 on dims 0..47, row+1 on dims 48..95, theta=10000),
 // zero-padded half-pixel bilinear 32x32 position table, exact-erf GELU, channel-major 2x2 merge, 3-layer MLP projector.
 #include "model/vision/tower.cuh"
+#include "model/vision/inkling2_tower.cuh"
 
 namespace vis_muse {
 static constexpr int D = 1536, FF = 8960, NH = 16, HD = 96, PS = 14, MG = 2, WIN = 32, PDIM = 1176, PROJ_H = 4096;
@@ -427,6 +428,7 @@ static inline TowerBase* load_any_tower(const char* path) {
                  : (g.sval.count("clip.projector_type") ? g.sval.at("clip.projector_type") : "");
   munmap(g.base, g.size);
   if (pt == "muse-glimmer-1.5") { auto* t = new MuseTower(); t->load(path); return t; }
+  if (pt == "inkling2v") { auto* t = new Inkling2Tower(); t->load(path); return t; }
   auto* t = new Tower(); t->load(path); return t;
 }
 } // namespace vis

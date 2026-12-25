@@ -24,7 +24,7 @@ static constexpr int HID_T = 4096;
 static constexpr int NSPL = NSPL_VAL;
 static constexpr int MINCHUNK = 64;
 __host__ __device__ __forceinline__ int chunk_for(int len) { int c = (len + NSPL - 1) / NSPL; c = (c + 31) & ~31; return c < MINCHUNK ? MINCHUNK : c; }
-enum { F_Q4K = 0, F_Q6K = 1, F_Q5K = 2, F_Q80 = 3, F_IQ4XS = 4 };
+enum { F_Q4K = 0, F_Q6K = 1, F_Q5K = 2, F_Q80 = 3, F_IQ4XS = 4, F_NVFP4 = 5 };
 #include "cuda/kernels/common/ggml_tables.inc"
 #include "cuda/abi/kv.cuh"
 

@@ -17,7 +17,7 @@
 <rect x="97" y="272" width="506" height="5" rx="2.5" fill="url(#rule)"/>
 <text x="97" y="332" font-family="DejaVu Sans, Verdana, Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="30" fill="#9fb3d4">Lossless speculative decoding for quantized GGUF models</text>
 <text x="97" y="384" font-family="DejaVu Sans, Verdana, Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="27" font-weight="bold" fill="#67e8f9">2.2–7.7× faster than llama.cpp — byte-identical output</text>
-<text x="97" y="428" font-family="DejaVu Sans, Verdana, Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="19.5" fill="#7c8fb0">Qwen3-8B · Qwen3.8-27B · Qwen3.6-35B-A3B · Qwen4-35B-A3B · Muse-Glimmer-1.5-30B</text>
+<text x="97" y="428" font-family="DejaVu Sans, Verdana, Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="20" fill="#7c8fb0">Qwen3.8-27B · Qwen3.6-35B-A3B · Qwen4-35B-A3B · Muse-Glimmer-1.5-30B · Inkling-2-Mini</text>
 <text x="1288" y="150" font-family="DejaVu Sans, Verdana, Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="24" fill="#7dd3fc" text-anchor="middle">one verification pass</text>
 <rect x="1062" y="180" width="46" height="62" rx="9" fill="url(#ok)"/>
 <rect x="1120" y="180" width="46" height="62" rx="9" fill="url(#ok)"/>

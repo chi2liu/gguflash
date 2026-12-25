@@ -4,6 +4,7 @@ import json, re, uuid
 
 THINK_O, THINK_C, TOOL_O, TOOL_C = "<think>", "</think>", "<tool_call>", "</tool_call>"
 MUSE_MSG, MUSE_EOM, MUSE_EOT, MUSE_END, ATEM_O = "<|message|>", "<|eom|>", "<|eot|>", "<|end_of_text|>", "<atem:function_calls>"
+INK_MSG, INK_THINK, INK_TEXT, INK_TOOL, INK_EOM, INK_EOS, INK_EOT = "<|message_model|>", "<|content_thinking|>", "<|content_text|>", "<|content_invoke_tool_json|>", "<|end_message|>", "<|content_model_end_sampling|>", "<|endoftext|>"
 def holdback(buf, tag):
     """length of the longest suffix of buf that is a proper prefix of tag (text that might still become the tag)"""
     for k in range(min(len(tag) - 1, len(buf)), 0, -1):
@@ -140,6 +141,70 @@ class MuseOutputParser:
         return calls
 
 
+class InklingOutputParser:
+    """Splits Inkling-2 multi-frame output (`<|content_thinking|>`, `<|content_text|>`, `<fn><|content_invoke_tool_json|>`) into reasoning / content / tool calls."""
+    def __init__(self, in_content=False):
+        self.mode = "content" if in_content else "header"
+        self.buf = ""; self.tool = ""; self.has_content = False; self.has_reasoning = False; self.in_tool = False
+    def feed(self, text, final=False):
+        out = []; self.buf += text
+        while self.buf:
+            if self.mode == "done":
+                self.buf = ""; break
+            if self.mode == "header":
+                self.buf = self.buf.lstrip(" \t\r\n")
+                if not self.buf: break
+                if self.buf.startswith((INK_EOS, INK_EOT)): self.mode = "done"; self.buf = ""; break
+                if self.buf.startswith(INK_MSG): self.buf = self.buf[len(INK_MSG):]; self.mode = "tag"; continue
+                if not final and any(t.startswith(self.buf) for t in (INK_MSG, INK_EOS, INK_EOT)): break
+                self.mode = "content"; self.in_tool = False; continue
+            if self.mode == "tag":
+                if self.buf.startswith(INK_THINK):
+                    self.buf = self.buf[len(INK_THINK):]
+                    if self.has_reasoning: out.append(("reasoning", "\n\n"))
+                    self.mode = "reasoning"; self.in_tool = False; continue
+                if self.buf.startswith(INK_TEXT):
+                    self.buf = self.buf[len(INK_TEXT):]
+                    if self.has_content: out.append(("content", "\n\n"))
+                    self.mode = "content"; self.in_tool = False; continue
+                if not final and (INK_THINK.startswith(self.buf) or INK_TEXT.startswith(self.buf)): break
+                self.tool += INK_MSG; self.mode = "tool"; self.in_tool = True; continue
+            tags = [INK_EOM, INK_EOS, INK_EOT]
+            hits = [(self.buf.find(t), t) for t in tags if t in self.buf]
+            if hits:
+                idx, tag = min(hits, key=lambda x: x[0])
+                chunk = self.buf[:idx]; self.buf = self.buf[idx + len(tag):]
+                if self.mode == "tool":
+                    self.tool += chunk + INK_EOM
+                elif chunk:
+                    out.append((self.mode, chunk))
+                    if self.mode == "content": self.has_content = True
+                    elif self.mode == "reasoning": self.has_reasoning = True
+                self.mode = "header" if tag == INK_EOM else "done"
+                continue
+            k = 0 if final else max(holdback(self.buf, t) for t in tags)
+            if len(self.buf) > k:
+                chunk = self.buf[:len(self.buf) - k]; self.buf = self.buf[len(self.buf) - k:]
+                if self.mode == "tool": self.tool += chunk
+                else:
+                    out.append((self.mode, chunk))
+                    if self.mode == "content": self.has_content = True
+                    elif self.mode == "reasoning": self.has_reasoning = True
+            break
+        return out
+    def tool_calls(self):
+        calls = []
+        for m in re.finditer(r"<\|message_model\|>(.*?)<\|content_invoke_tool_json\|>(.*?)(?:<\|end_message\|>|$)", self.tool, re.S):
+            hdr, body = m.group(1).strip(), m.group(2).strip()
+            if not body: continue
+            try:
+                j = json.loads(body); name = j.get("name") or hdr; args = j.get("args", j.get("arguments", {}))
+                if isinstance(args, str): args = json.loads(args)
+            except Exception: continue
+            if name: calls.append({"id": "call_" + uuid.uuid4().hex[:24], "type": "function", "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}})
+        return calls
+
+
 class ToolStreamer:
     """Turns the growing tool text into OpenAI streaming deltas: the name first, then the arguments as they appear.
     Qwen3 form  <tool_call>{"name": ..., "arguments": {...}}</tool_call>  : the argument object is streamed as text (character by character).
@@ -174,6 +239,27 @@ class ToolStreamer:
         return len(r), False
     def update(self, tool_text, final=False):
         deltas = []
+        if INK_TOOL in tool_text:
+            for idx, seg in enumerate(tool_text.split(INK_MSG)[1:]):
+                if INK_TOOL not in seg: continue
+                hdr, rest = seg.split(INK_TOOL, 1)
+                body = rest.split(INK_EOM, 1)[0].lstrip()
+                name = hdr.strip()
+                if not name:
+                    m = re.search(r'"name"\s*:\s*"((?:[^"\\]|\\.)*)"', body)
+                    if m: name = json.loads('"' + m.group(1) + '"')
+                if not name: continue
+                args = None
+                am = re.search(r'"(?:args|arguments)"\s*:\s*', body)
+                if am:
+                    r = body[am.end():]; end, ok = self._json_value_extent(r)
+                    args = (json.loads(r[:end]) if ok else "") if r[:1] == '"' else r[:end]
+                if idx not in self.sent_name:
+                    self.ids[idx] = "call_" + uuid.uuid4().hex[:24]; self.sent_name[idx] = name; self.sent_args[idx] = ""
+                    deltas.append({"index": idx, "id": self.ids[idx], "type": "function", "function": {"name": name, "arguments": ""}}); self.emitted = True
+                if args is not None and len(args) > len(self.sent_args[idx]) and args.startswith(self.sent_args[idx]):
+                    deltas.append({"index": idx, "function": {"arguments": args[len(self.sent_args[idx]):]}}); self.sent_args[idx] = args; self.emitted = True
+            return deltas
         if "<atem:invoke" in tool_text:
             for idx, seg in enumerate(tool_text.split("<atem:invoke")[1:]):
                 m = re.match(r'\s+name="([^"]+)">', seg)

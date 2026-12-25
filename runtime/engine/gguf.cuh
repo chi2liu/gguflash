@@ -263,6 +263,38 @@ static Mat repack_native(int type, const uint8_t* src, int N, int K, const char*
       }
     }
     m.p[0] = dev_upload(qs.data(), qs.size() * 4); m.p[1] = dev_upload(sc.data(), sc.size()); m.p[2] = dev_upload(dh.data(), dh.size() * 2);
+  } else if (type == 40) {     // NVFP4: 4-bit E2M1 codes (table lookup in-kernel) + per-16 UE4M3 scale
+    m.fmt = F_NVFP4;
+    std::vector<uint32_t> qs((size_t)nt * nsb * 4 * 32 * 4);
+    std::vector<uint8_t> dp((size_t)nt * nsb * 16 * 16);
+    auto pack2u = [](const uint8_t* b, int u0, int u1, int t4) -> uint32_t {
+      const uint8_t *q0 = b + 4 + 8 * u0, *q1 = b + 4 + 8 * u1;
+      uint32_t w = 0;
+      for (int i = 0; i < 4; i++) {
+        const int c16 = t4 * 4 + i;
+        const uint32_t n0 = (c16 < 8) ? (q0[c16] & 0xFu) : ((q0[c16 - 8] >> 4) & 0xFu);
+        const uint32_t n1 = (c16 < 8) ? (q1[c16] & 0xFu) : ((q1[c16 - 8] >> 4) & 0xFu);
+        w |= (n0 | (n1 << 4)) << (8 * i);
+      }
+      return w;
+    };
+#pragma omp parallel for
+    for (int tl = 0; tl < nt; tl++) for (int sb = 0; sb < nsb; sb++) {
+      const size_t base = (size_t)tl * nsb + sb;
+      for (int mi = 0; mi < 16; mi++) for (int q4 = 0; q4 < 4; q4++)
+        memcpy(&dp[(base * 16 + mi) * 16 + q4 * 4], src + ((size_t)(tl * 16 + mi) * nsb * 4 + sb * 4 + q4) * 36, 4);
+      for (int q4 = 0; q4 < 4; q4++) for (int lane = 0; lane < 32; lane++) {
+        const int gg = lane >> 2, t4 = lane & 3;
+        const uint8_t* bg  = src + ((size_t)(tl * 16 + gg)     * nsb * 4 + sb * 4 + q4) * 36;
+        const uint8_t* bg8 = src + ((size_t)(tl * 16 + gg + 8) * nsb * 4 + sb * 4 + q4) * 36;
+        uint32_t* o = &qs[((base * 4 + q4) * 32 + lane) * 4];
+        o[0] = pack2u(bg,  0, 1, t4);
+        o[1] = pack2u(bg8, 0, 1, t4);
+        o[2] = pack2u(bg,  2, 3, t4);
+        o[3] = pack2u(bg8, 2, 3, t4);
+      }
+    }
+    m.p[0] = dev_upload(qs.data(), qs.size() * 4); m.p[1] = dev_upload(dp.data(), dp.size());
   } else { fprintf(stderr, "unsupported type %d for %s\n", type, name); exit(1); }
   return m;
 }
@@ -337,7 +369,7 @@ static std::vector<uint8_t> conv_iq3s_to_q6k(const uint8_t* src, size_t nblk) { 
 static void type_geom(int type, int& bytes, int& elems) {
   switch (type) { case 12: bytes = 144; elems = 256; break; case 14: bytes = 210; elems = 256; break; case 13: bytes = 176; elems = 256; break;
     case 8: bytes = 34; elems = 32; break; case 23: bytes = 136; elems = 256; break; case 20: bytes = 18; elems = 32; break;
-    case 11: bytes = 110; elems = 256; break; case 21: bytes = 110; elems = 256; break; default: bytes = 0; elems = 0; }
+    case 11: bytes = 110; elems = 256; break; case 21: bytes = 110; elems = 256; break; case 40: bytes = 36; elems = 64; break; default: bytes = 0; elems = 0; }
 }
 static Mat repack_rows(const Gguf& g, const std::string& name, int row0, int nrows, int pad_rows = 0) {
   const Tensor& t = g.tensors.at(name);
@@ -364,15 +396,33 @@ static Mat repack_rows(const Gguf& g, const std::string& name, int row0, int nro
 static Mat repack(const Gguf& g, const std::string& name) {
   return repack_rows(g, name, 0, -1, 0);
 }
+static Mat repack_rows_padK(const Gguf& g, const std::string& name, int row0, int nrows, int pad_K, int pad_rows = 0) {
+  const Tensor& t = g.tensors.at(name);
+  const int K = (int)t.dims[0];
+  size_t Ntot = 1; for (size_t i = 1; i < t.dims.size(); i++) Ntot *= t.dims[i];
+  if (nrows < 0) nrows = (int)Ntot - row0;
+  const int Nout = pad_rows > 0 ? pad_rows : nrows;
+  if (row0 < 0 || row0 + nrows > (int)Ntot || Nout < nrows || pad_K < K) {
+    fprintf(stderr, "bad padK slice %s [%d..%d)/%zu K=%d->%d\n", name.c_str(), row0, row0 + nrows, Ntot, K, pad_K); exit(1);
+  }
+  int by, el; type_geom(t.type, by, el);
+  if (!by || (K % el) || (pad_K % el)) { fprintf(stderr, "unsupported padK type %d for %s\n", t.type, name.c_str()); exit(1); }
+  const size_t rbytes = (size_t)(K / el) * by, prbytes = (size_t)(pad_K / el) * by;
+  const uint8_t* src = g.tdata(t) + (size_t)row0 * rbytes;
+  std::vector<uint8_t> padbuf((size_t)Nout * prbytes, 0);
+  for (int r = 0; r < nrows; r++) memcpy(padbuf.data() + (size_t)r * prbytes, src + (size_t)r * rbytes, rbytes);
+  return repack_native(t.type, padbuf.data(), Nout, pad_K, name.c_str());
+}
 
 
-static void dequant_half(const Mat& m, half* out, cudaStream_t st) {
+static void dequant_half(const Mat& m, half* out, cudaStream_t st, float scale = 1.0f) {
   const int nsb = m.K / 256; dim3 grid(m.N / 16, nsb);
   switch (m.fmt) {
     case F_Q4K: deq_q4k<<<grid, 32, 0, st>>>((const uint4*)m.p[0], (const uint4*)m.p[1], (const uint32_t*)m.p[2], nullptr, out, m.K, nsb, 0); break;
     case F_Q5K: deq_q4k<<<grid, 32, 0, st>>>((const uint4*)m.p[0], (const uint4*)m.p[1], (const uint32_t*)m.p[2], (const uint32_t*)m.p[3], out, m.K, nsb, 1); break;
     case F_Q80: deq_q80<<<grid, 32, 0, st>>>((const uint4*)m.p[0], (const uint4*)m.p[1], out, m.K, nsb); break;
     case F_IQ4XS: deq_iq4xs<<<grid, 32, 0, st>>>((const uint4*)m.p[0], (const uint2*)m.p[1], (const half*)m.p[2], out, m.K, nsb); break;
+    case F_NVFP4: deq_nvfp4<<<grid, 32, 0, st>>>((const uint4*)m.p[0], (const uint4*)m.p[1], out, m.K, nsb, scale); break;
     default: deq_q6k<<<grid, 32, 0, st>>>((const uint4*)m.p[0], (const uint2*)m.p[1], (const uint4*)m.p[2], (const half*)m.p[3], out, m.K, nsb); break;
   }
 }
