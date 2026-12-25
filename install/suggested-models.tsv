@@ -3,3 +3,4 @@ Qwen3-8B (qwen3, hidden 4096)	z-lab/Qwen3-8B-DFlash-b16	dflash	draft weights MIT
 Qwen3.8-27B (qwen35, hidden 5120)	incoai/Qwen3.8-27B-DFlash2	dflash2	draft weights Apache-2.0
 Qwen3.6-35B-A3B (qwen35moe, hidden 2048)	incoai/Qwen3.6-35B-A3B-DFlash2	dflash2	draft weights Apache-2.0
 Muse-Glimmer-1.5-30B (muse-glimmer, hidden 6656)	meta-models/Muse-Glimmer-1.5-30B-assistant	dflash2	draft weights Apache-2.0
+Qwen4-35B-A3B (qwen4exp, hidden 2048)	incoai/Qwen4-35B-A3B-DFlash2	dflash2	draft weights Apache-2.0

@@ -8,8 +8,8 @@
 
 ## Protocol
 
-One NVIDIA H100 80 GB (CUDA 13.0 toolkit), Qwen3-8B Q4_K_M, Qwen3.8-27B UD-Q4_K_M, Qwen3.6-35B-A3B UD-Q4_K_M and Muse-Glimmer-1.5-30B INT4-Q4_K GGUF files. The first 80 prompts of MT-Bench, HumanEval and GSM8K, each in the model's own chat template
-(8B: thinking off; 27B, 35B-A3B and Muse-30B: thinking on). Greedy decoding, 256 new tokens, `--ctx 2048`; every prompt is run three times, so each cell is 240 runs. Decode speed excludes prefill. Reproduce with
+One NVIDIA H100 80 GB (CUDA 13.0 toolkit), Qwen3-8B Q4_K_M, Qwen3.8-27B UD-Q4_K_M, Qwen3.6-35B-A3B UD-Q4_K_M, Qwen4-35B-A3B UD-Q4_K_M and Muse-Glimmer-1.5-30B INT4-Q4_K GGUF files. The first 80 prompts of MT-Bench, HumanEval and GSM8K, each in the model's own chat template
+(8B: thinking off; 27B, 35B-A3B, Qwen4-35B-A3B and Muse-30B: thinking on). Greedy decoding, 256 new tokens, `--ctx 2048`; every prompt is run three times, so each cell is 240 runs. Decode speed excludes prefill. Reproduce with
 `dev/benchmarks/paper_bench_{8b,27b,36}.sh`, `analyze_bench.py` and `analyze_ci.py` (`GF_DATA`, `GF_BIN`, `GF_GPU`, `GF_BENCH_OUT`).
 
 ## Results of the released binary (this release)
@@ -30,6 +30,9 @@ Mean tokens/s over 240 runs (± standard deviation over runs), H100, 256 new tok
 | Muse-Glimmer-1.5-30B plain | | 129.8 ± 0.2 | 129.6 ± 0.1 | 130.0 ± 0.1 | |
 | Muse-Glimmer-1.5-30B spec | argmax (`GGUFLASH_SELECTOR=0`) | 498.8 ± 321.3 | 694.8 ± 260.2 | 702.1 ± 153.5 | 5.72 / 7.95 / 8.23 |
 | Muse-Glimmer-1.5-30B spec | selector (default) | 499.9 ± 322.2 | 701.3 ± 262.5 | 709.7 ± 154.7 | 5.72 / 7.95 / 8.23 |
+| Qwen4-35B-A3B plain | | 235.4 ± 0.7 | 234.6 ± 0.4 | 236.2 ± 0.8 | |
+| Qwen4-35B-A3B spec | argmax (`GGUFLASH_SELECTOR=0`) | 354.8 ± 111.2 | 535.4 ± 107.5 | 522.0 ± 79.0 | 2.58 / 3.96 / 3.81 |
+| Qwen4-35B-A3B spec | selector (default) | 376.6 ± 117.5 | 567.3 ± 112.7 | 551.2 ± 81.7 | 2.75 / 4.21 / 4.05 |
 
 The selector chain (`GGUFLASH_SELECTOR=1`, opt-in) raises tokens per cycle by 3–5% and speed by 1–4% over the argmax chain.
 
@@ -42,7 +45,7 @@ a back-to-back comparison on one GPU, `regress.sh speed`, gave plain 333.3 vs 33
 
 ## GGUF against llama.cpp
 
-Baseline: llama.cpp (`-fa on -ngl 99`, one `llama-server` per model, prompt cache off; commit f5100a8 for Qwen, commit 5c9cd37 for `muse-glimmer`), the server's own decode speed, 240 runs; llama.cpp's DFlash / DFlash2 speculation (`draft-dflash`, `draft-dflash2`) with the same draft checkpoints, 80 prompts (240 runs on Muse).
+Baseline: llama.cpp (`-fa on -ngl 99`, one `llama-server` per model, prompt cache off; commit f5100a8 for Qwen3/3.6/3.8, commit 5c9cd37 for `muse-glimmer`, commit 20dfac5 for `qwen4exp`), the server's own decode speed, 240 runs; llama.cpp's DFlash / DFlash2 speculation (`draft-dflash`, `draft-dflash2`) with the same draft checkpoints, 80 prompts (240 runs on Muse and Qwen4).
 
 | model | dataset | llama.cpp plain | llama.cpp + DFlash(2) | GGUFlash plain | GGUFlash speculative | spec. / llama.cpp + DFlash(2) |
 |---|---|---|---|---|---|---|
@@ -58,8 +61,11 @@ Baseline: llama.cpp (`-fa on -ngl 99`, one `llama-server` per model, prompt cach
 | Muse-30B | MT-Bench | 91.2 | 282 | 129.8 | 500 | 1.77× |
 | Muse-30B | HumanEval | 92.2 | 400 | 129.6 | 701 | 1.75× |
 | Muse-30B | GSM8K | 92.6 | 431 | 130.0 | 710 | 1.65× |
+| Qwen4-35B-A3B | MT-Bench | 169.0 | 208 | 235.4 | 377 | 1.81× |
+| Qwen4-35B-A3B | HumanEval | 168.6 | 269 | 234.6 | 567 | 2.11× |
+| Qwen4-35B-A3B | GSM8K | 169.2 | 300 | 236.2 | 551 | 1.84× |
 
-Plain decoding is 1.26–1.44× llama.cpp's server speed; speculative decoding is 1.29–1.88× llama.cpp with the same drafts and 3.0–7.7× its plain decoding. Agreement with llama.cpp's greedy output (teacher-forced) is 94–96 / 96 tokens per prompt (8B),
+Plain decoding is 1.26–1.44× llama.cpp's server speed; speculative decoding is 1.29–2.11× llama.cpp with the same drafts and 2.2–7.7× its plain decoding. Agreement with llama.cpp's greedy output (teacher-forced) is 94–96 / 96 tokens per prompt (8B),
 1,233 / 1,236 (27B) and 190–192 / 192 (35B-A3B); the disagreements inspected were near-ties of the two best logits.
 
 ## Prefill (H100, one prompt, best of 3, released binary)
@@ -70,6 +76,7 @@ Plain decoding is 1.26–1.44× llama.cpp's server speed; speculative decoding i
 | Qwen3.8-27B | 6,655 | 6,682 | 6,599 | 6,563 | 6,200 | 5,074 |
 | Qwen3.6-35B-A3B | 18,173 | 23,937 | 26,204 | 25,858 | 25,461 | — |
 | Muse-Glimmer-1.5-30B | 4,131 | 3,505 | 3,079 | 2,604 | 2,217 | 1,505 |
+| Qwen4-35B-A3B | 14,259 | 18,284 | 12,817 | 7,873 | 6,683 | 5,288 |
 
 Progress of the 35B-A3B prefill over the stages (same protocol, best of 3):
 
@@ -125,7 +132,7 @@ An L4 (sm_89, 23 GB) measurement is not part of this release.
 
 ## Batched decoding (H100, aggregate tokens/s, earlier measurements)
 
-Plain batching (`--mode batch -B 16`): 27B 1,097, 35B-A3B 1,671 and Muse-30B 1,163 tokens/s at 16 sequences. Speculative lanes: see above.
+Plain batching (`--mode batch -B 16`): 27B 1,097, 35B-A3B 1,671, Qwen4-35B-A3B 1,596 (1,383 diverse) and Muse-30B 1,163 tokens/s at 16 sequences. Speculative lanes: see above.
 
 ## Lanes (this release, H100, 60 prompts = 20 per dataset, 256 tokens, cost-aware rows; aggregate decode tok/s)
 
@@ -135,6 +142,7 @@ Plain batching (`--mode batch -B 16`): 27B 1,097, 35B-A3B 1,671 and Muse-30B 1,1
 | Qwen3.8-27B | 315 | 432 | 519 | 567 |
 | Qwen3.6-35B-A3B | 701 | 816 | 892 | 974 |
 | Muse-Glimmer-1.5-30B | 494 | 679 | 792 | 864 |
+| Qwen4-35B-A3B | 437 | 647 | 805 | 986 |
 
 Single-pass measurements over the mixed 60-prompt list (one run each; the per-dataset lanes tables of the earlier measurements have 3 runs per cell). Every lane's output equals plain decoding.
 
@@ -146,8 +154,9 @@ Single-pass measurements over the mixed 60-prompt list (one run each; the per-da
 | Qwen3.8-27B | 111.0 | 115.1 |
 | Qwen3.6-35B-A3B | 331.6 | 338.3 |
 | Muse-Glimmer-1.5-30B | 129.7 | 129.1 |
+| Qwen4-35B-A3B | 236.6 | 236.8 |
 
-`--kv q8` halves the target KV bytes per token (8B 147,456 -> 76,032 B; 27B 65,536 -> 33,280 B; 35B-A3B 20,480 -> 10,400 B; Muse-30B 53,248 -> 27,456 B). `--kv-paged` does not change speed measurably and lets
+`--kv q8` halves the target KV bytes per token (8B 147,456 -> 76,032 B; 27B 65,536 -> 33,280 B; 35B-A3B / Qwen4-35B-A3B 20,480 -> 10,400 B; Muse-30B 53,248 -> 27,456 B). `--kv-paged` does not change speed measurably and lets
 slots of different lengths share one pool (`--kv-pool-mb`).
 
 ## Candidate selector (H100, first 20 prompts per dataset, 60 runs, mean over prompts)
@@ -159,4 +168,4 @@ slots of different lengths share one pool (`--kv-pool-mb`).
 
 ## Memory (context 2048)
 
-8B 6.3 / 8.3 GiB, 27B 21.9 / 25.3 GiB, 35B-A3B 22.0 / 22.8 GiB, Muse-30B 17.7 / 23.0 GiB (plain / speculative).
+8B 6.3 / 8.3 GiB, 27B 21.9 / 25.3 GiB, 35B-A3B 22.0 / 22.8 GiB, Muse-30B 17.7 / 23.0 GiB, Qwen4-35B-A3B 28.4 / 28.9 GiB with host-mapped PLE (<48 GiB GPUs or `GGUFLASH_PLE_MAPPED=1`; 39.1 / 39.6 GiB all-HBM on 80 GB GPUs) (plain / speculative).

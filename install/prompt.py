@@ -14,10 +14,11 @@ A pip install bundles the CPU llama-server; from a source checkout it is taken f
 import argparse, json, os, re, signal, socket, subprocess, sys, tempfile, time, urllib.request
 
 FAM = {  # stop token ids, append an empty think block
-    "8":    dict(stops={151645, 151643}, think=True),
-    "27":   dict(stops={248046, 248044}, think=False),
-    "36":   dict(stops={248046, 248044}, think=False),
-    "muse": dict(stops={200008, 200001}, think=False),
+    "8":     dict(stops={151645, 151643}, think=True),
+    "27":    dict(stops={248046, 248044}, think=False),
+    "36":    dict(stops={248046, 248044}, think=False),
+    "muse":  dict(stops={200008, 200001}, think=False),
+    "qwen4": dict(stops={248046, 248044}, think=False),
 }
 
 def post(port, path, d, timeout=600):
@@ -65,7 +66,11 @@ def main(argv=None):
                 if json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2)).get("status") == "ok": break
             except Exception: time.sleep(1)
         else: sys.exit("tokenizer server did not start")
-        tkw = {"chat_template_kwargs": {"reasoning_effort": "high" if args.think else "low"}} if args.family == "muse" else {}
+        tkw = (
+            {"chat_template_kwargs": {"reasoning_effort": "high" if args.think else "low"}} if args.family == "muse"
+            else {"chat_template_kwargs": {"enable_thinking": bool(args.think)}} if args.family == "qwen4"
+            else {}
+        )
         text = post(port, "/apply-template", {"messages": [{"role": "user", "content": args.prompt}], **tkw})["prompt"]
         if args.family == "muse" and not args.think: text += " to=user<|message|>"
         elif FAM[args.family]["think"] and "<think>" not in text: text += "<think>\n\n</think>\n\n"    # Qwen3-8B: thinking off

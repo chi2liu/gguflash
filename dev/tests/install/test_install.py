@@ -5,7 +5,7 @@ from unittest import mock
 
 from install import families, gguf, gpu, hub
 from server.images import muse_resize
-from server.output import MuseOutputParser, ToolStreamer
+from server.output import OutputParser, MuseOutputParser, ToolStreamer
 
 def _s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
 
@@ -19,7 +19,7 @@ def make_gguf(path, arch, hidden, blocks):
 class T(unittest.TestCase):
     def test_describe_and_family(self):
         with tempfile.TemporaryDirectory() as d:
-            for arch, hidden, fam in (("qwen3", 4096, "8"), ("qwen35", 5120, "27"), ("qwen35moe", 2048, "36"), ("muse-glimmer", 6656, "muse")):
+            for arch, hidden, fam in (("qwen3", 4096, "8"), ("qwen35", 5120, "27"), ("qwen35moe", 2048, "36"), ("muse-glimmer", 6656, "muse"), ("qwen4exp", 2048, "qwen4")):
                 p = os.path.join(d, arch + ".gguf"); make_gguf(p, arch, hidden, 10)
                 self.assertEqual(gguf.describe(p), {"arch": arch, "embedding_length": hidden, "block_count": 10})
                 self.assertEqual(gguf.family_of(p), fam)
@@ -38,7 +38,7 @@ class T(unittest.TestCase):
     def test_draft_table(self):
         self.assertEqual(
             {f.draft_repo for f in families.FAMILIES},
-            {"z-lab/Qwen3-8B-DFlash-b16", "incoai/Qwen3.8-27B-DFlash2", "incoai/Qwen3.6-35B-A3B-DFlash2", "meta-models/Muse-Glimmer-1.5-30B-assistant"},
+            {"z-lab/Qwen3-8B-DFlash-b16", "incoai/Qwen3.8-27B-DFlash2", "incoai/Qwen3.6-35B-A3B-DFlash2", "meta-models/Muse-Glimmer-1.5-30B-assistant", "incoai/Qwen4-35B-A3B-DFlash2"},
         )
 
     def test_gguf_pick_shards_and_dflash_filter(self):
@@ -139,6 +139,36 @@ class T(unittest.TestCase):
         a, rest = _split(["--mode", "dflash", "--model", "m.gguf", "--df", "d"])
         self.assertEqual((a.model, a.draft), ("m.gguf", "auto"))
         self.assertEqual(rest, ["--mode", "dflash", "--df", "d"])
+
+    def test_qwen4_sharded_hub_and_output(self):
+        fake_hf = mock.MagicMock()
+        fake_hf.list_repo_files.return_value = [
+            "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+            "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+            "MTP/dflash-Qwen4-35B-A3B-Q4_K_M.gguf",
+            "mmproj-BF16.gguf",
+        ]
+        downloaded = []
+        def dl(repo, f, revision=None):
+            downloaded.append(f)
+            return "/cache/" + f
+        fake_hf.hf_hub_download.side_effect = dl
+        with mock.patch.object(hub, "_hf", return_value=fake_hf):
+            first = hub.resolve_model("unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M")
+            self.assertEqual(first, "/cache/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf")
+            self.assertEqual(downloaded, [
+                "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+                "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+            ])
+            mm = hub.resolve_model("unsloth/Qwen4-35B-A3B-GGUF:mmproj-BF16")
+            self.assertEqual(mm, "/cache/mmproj-BF16.gguf")
+        p_off = OutputParser(in_think=False)
+        segs_off = p_off.feed("Fast answer") + p_off.feed("", final=True)
+        self.assertEqual([k for k, _ in segs_off], ["content"])
+        p_on = OutputParser(in_think=True)
+        segs_on = p_on.feed("Step 1</think>\n\n42") + p_on.feed("", final=True)
+        self.assertEqual("".join(t for k, t in segs_on if k == "reasoning"), "Step 1")
+        self.assertEqual("".join(t for k, t in segs_on if k == "content"), "42")
 
 if __name__ == "__main__":
     unittest.main()

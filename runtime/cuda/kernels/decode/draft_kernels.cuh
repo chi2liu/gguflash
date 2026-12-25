@@ -240,6 +240,7 @@ __global__ void embed_toks_q4k(const uint8_t* emb, const DCtl* dc, float* x, int
 // draft tokens = argmax rows 1..15 of the block head -> verify ctl rows 1..15, and a host-visible copy
 __global__ void dflash_finish(const int* out, Ctl* tctl, int* dout) {
   pdl_trigger(); pdl_wait();
+  if (threadIdx.x == 0) tctl->nrows = 16;
   if (threadIdx.x < 15) { tctl->tok[1 + threadIdx.x] = out[1 + threadIdx.x]; dout[threadIdx.x] = out[1 + threadIdx.x]; }
 }
 
@@ -247,5 +248,7 @@ __global__ void dflash_finish(const int* out, Ctl* tctl, int* dout) {
 
 __global__ void dflash_finish_from0(const int* out, Ctl* tctl, int* dout, int nprop) {
   pdl_trigger(); pdl_wait();
+  if (threadIdx.x == 0) tctl->nrows = 1 + nprop;
   if ((int)threadIdx.x < nprop) { tctl->tok[1 + threadIdx.x] = out[threadIdx.x]; dout[threadIdx.x] = out[threadIdx.x]; }
 }
+

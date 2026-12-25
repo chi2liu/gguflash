@@ -89,7 +89,7 @@ __global__ void __launch_bounds__(128) gdn_rec(float* S, const float* qn, const 
   if (commit) { *((float4*)(S + ((size_t)h * 128 + c0) * 128) + lane) = s0; *((float4*)(S + ((size_t)h * 128 + c0 + 1) * 128) + lane) = s1; }
 }
 // gated RMSNorm: rms(o_h) * w * silu(z_h) -> int8 fragments for ssm_out (K = G_INNER). grid (R, G_HV), block 128
-template <class Dm>
+template <class Dm, bool SIGMOID_GATE = false>
 __global__ void gdn_post(const float* o, const float* z, const float* nw, int8_t* aB, float2* asc) {
   QWEN35_DIMS(Dm);
   pdl_trigger(); pdl_wait();
@@ -101,7 +101,8 @@ __global__ void gdn_post(const float* o, const float* z, const float* nw, int8_t
   __syncthreads();
   const float rs = rsqrtf((red[0] + red[1] + red[2] + red[3]) / 128.f + 1e-6f);
   const float zz = z[(size_t)t * G_INNER + h * G_D + d];
-  quant_store(v * rs * nw[d] * (zz / (1.f + __expf(-zz))), t, h * 4 + (d >> 5), G_INNER / 32, aB, asc, d & 31);
+  const float gt = SIGMOID_GATE ? (1.f / (1.f + __expf(-zz))) : (zz / (1.f + __expf(-zz)));
+  quant_store(v * rs * nw[d] * gt, t, h * 4 + (d >> 5), G_INNER / 32, aB, asc, d & 31);
 }
 // replay the first ctl->fold_n tape rows of every GDN layer onto the committed state (grid (G_HV, 16, nlayers))
 template <class Dm>
@@ -149,7 +150,7 @@ __global__ void gdn_conv_commit(float* convh, const float* traw, const Ctl* ctl)
 #pragma unroll
   for (int m = 0; m < 3; m++) convh[c * 3 + m] = nh[m];
 }
-template <class Dm>
+template <class Dm, bool SIGMOID_GATE = false>
 __global__ void gdn_post_h(const float* o, const float* z, const float* nw, half* ah) {
   QWEN35_DIMS(Dm);
   const int t = blockIdx.x, h = blockIdx.y, d = threadIdx.x;
@@ -158,7 +159,8 @@ __global__ void gdn_post_h(const float* o, const float* z, const float* nw, half
   if ((d & 31) == 0) red[d >> 5] = ss;
   __syncthreads();
   const float rs = rsqrtf((red[0] + red[1] + red[2] + red[3]) / 128.f + 1e-6f), zz = z[(size_t)t * G_INNER + h * G_D + d];
-  ah[(size_t)t * G_INNER + h * G_D + d] = __float2half(v * rs * nw[d] * (zz / (1.f + __expf(-zz))));
+  const float gt = SIGMOID_GATE ? (1.f / (1.f + __expf(-zz))) : (zz / (1.f + __expf(-zz)));
+  ah[(size_t)t * G_INNER + h * G_D + d] = __float2half(v * rs * nw[d] * gt);
 }
 
 // ------------------------------------------------------------------ full-attention kernels (head_dim 256, output gate, partial rope 64)
