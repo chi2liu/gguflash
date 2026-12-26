@@ -71,11 +71,11 @@ static void load_gguf_shard(Gguf& g, const char* path, int shard) {
     else if (t == 9) {
       uint32_t et = r.get<uint32_t>(); uint64_t n = r.get<uint64_t>();
       g.nval[k + ".len"] = (double)n;
-      if ((et == 4 || et == 5 || et == 7) && n <= 4096) {
+      if ((et == 4 || et == 5 || et == 7) && n <= 262144) {
         std::vector<int> av(n);
         for (uint64_t j = 0; j < n; j++) av[j] = et == 7 ? (int)r.get<uint8_t>() : (int)r.get<int32_t>();
         g.aval[k] = std::move(av);
-      } else if ((et == 10 || et == 11) && n <= 4096) {
+      } else if ((et == 10 || et == 11) && n <= 262144) {
         std::vector<uint64_t> uv(n);
         for (uint64_t j = 0; j < n; j++) uv[j] = r.get<uint64_t>();
         g.uaval[k] = std::move(uv);

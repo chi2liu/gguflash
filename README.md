@@ -14,11 +14,11 @@ English | [简体中文](README.zh-CN.md)
 and breaks the memory-bandwidth limit of single-stream decoding with speculative decoding whose output is **byte-identical** to plain decoding: up to
 **7.7× faster than `llama.cpp` plain** on one H100.
 
-GGUFlash runs Qwen3.8-27B, Qwen3.6-35B-A3B, Qwen4-35B-A3B, Muse-Glimmer-1.5-30B and Inkling-2-Mini straight from their GGUF files with a DFlash 2 block-diffusion draft, behind an
-OpenAI-compatible server with prefix caching, image input and concurrent requests. Speed is the only thing speculation changes.
+GGUFlash covers most of the top models on the [OpenEvals Local LLM Leaderboard](https://huggingface.co/spaces/OpenEvals/local-llm-leaderboard) — from multi-GPU `DeepSeek-V4.1-Flash` (`#1 UD-Q2_K_XL`, `#3 UD-IQ2_XXS`, `#4 UD-IQ1_S`, `#6 GSQ-RCO IQ2_XXS`, plus `UD-IQ1_M`/`UD-Q3_K_XL`/`UD-Q4_K_XL` via `TP=4`/`TP=8` NVLink P2P + DSpark + zero-copy CPU Engram) down to single-GPU leaders Qwen4-35B-A3B, Qwen3.6-35B-A3B, Qwen3.8-27B, Muse-Glimmer-1.5-30B and Inkling-2-Mini (with DFlash 2 block-diffusion drafts behind an OpenAI-compatible server with prefix caching, image input and concurrent requests). Speed is the only thing speculation changes.
 
 ## Highlights
 
+- 🏆 **Covers most top models on the [OpenEvals Local LLM Leaderboard](https://huggingface.co/spaces/OpenEvals/local-llm-leaderboard).** Native lossless support for 4 of the top 6 overall leaderboard entries (`DeepSeek-V4.1-Flash` `#1 UD-Q2_K_XL`, `#3 UD-IQ2_XXS`, `#4 UD-IQ1_S`, `#6 GSQ-RCO IQ2_XXS`, running **6.5–7.4× faster** than leaderboard `2× H200` `llama.cpp` numbers on `4× H100` and up to **9.1×** on `8× H100`), alongside leading single-GPU models (`Qwen4-35B-A3B`, `Qwen3.6-35B-A3B`, `Qwen3.8-27B`, `Muse-Glimmer-1.5-30B`, `Inkling-2-Mini`).
 - 🔥 **Up to 7.7× faster than `llama.cpp`, output unchanged.** 1.29–2.11× faster than `llama.cpp` running the same DFlash 2 draft checkpoints,
   and 2.2–7.7× faster than its plain decoding. Plain decoding alone is already 1.26–1.44× `llama.cpp` on an H100.
 - 🎯 **Byte-identical speculation, checked on every run.** In 3,600 of 3,600 H100 benchmark runs across five model families, speculative decoding produced
@@ -26,7 +26,7 @@ OpenAI-compatible server with prefix caching, image input and concurrent request
 - ⚡ **Fast prefill** on identical token sequences (Qwen3.6-35B-A3B: 18–26K vs 5.1–7.9K tok/s; Qwen4-35B-A3B: up to 18.3K tok/s; Qwen3.8-27B: 6.2–6.7K vs 2.0–2.7K; Muse-Glimmer-1.5-30B: up to 4.1K tok/s; Inkling-2-Mini: up to 1.59K tok/s across 48 looped visits).
 - 🧩 **Built for the models that are hard to accelerate.** Gated-DeltaNet hybrids, Per-Layer Embedding + 4-stream DSV4 Hyper-Connections + QSA sparse attention, 24L→48V looped MoE with 4-tap short convolutions and block attention residuals, 128/256-expert MoE, and sliding-window + full-attention
   hybrids: state tapes and deterministic verify/fold kernels ensure a rejected draft costs nothing to undo and nothing to recompute.
-- 📦 **Your existing GGUF files.** Q4_K, Q5_K, Q6_K, Q8_0, IQ4_XS and IQ4_NL, including the mixed-precision `UD-Q4_K_M` files. Nothing to convert.
+- 📦 **Your existing GGUF files.** Q4_K, Q5_K, Q6_K, Q8_0, IQ4_XS and IQ4_NL for single-GPU families, plus a unified 16-format INT8 tensor-core `QMat` backend for `DeepSeek-V4.1-Flash` (`Q8_0`, `MXFP4`, `Q6_K`, `Q5_K`, `Q4_K`, `Q3_K`, `Q2_K`, `IQ4_XS`, `IQ3_XXS/S`, `IQ2_XXS/XS/S`, `IQ1_S/M`, `Q1_0`, `BF16` — covering `UD-Q2_K_XL`, `UD-IQ2_XXS`, `UD-IQ1_S`, `GSQ-RCO IQ2_XXS`). Nothing to convert.
 - 🚀 **One command, no compiler.** `pip install gguflash` — the wheel carries prebuilt CUDA engines and pulls cuBLAS from NVIDIA's own wheel.
 - 🖥️ **A production server, not just a kernel.** OpenAI-compatible API, prefix cache, image input, concurrent speculative lanes, paged and int8 KV cache.
 - 💻 **Runs on the GPUs you already have.** H100, H200, A100, A10, L4, L40S, RTX 30/40/50 series and RTX PRO 6000 — every `sm_80+` NVIDIA GPU.
@@ -57,6 +57,18 @@ Baseline `llama.cpp` (`-fa on -ngl 99`; commit f5100a8 for Qwen3.6/3.8, 5c9cd37 
 | Inkling-2-Mini | MT-Bench | 128.9 | 198 | 182.0 | **340** | 1.72× |
 | | HumanEval | 128.7 | 230 | 181.3 | **408** | 1.77× |
 | | GSM8K | 127.6 | 235 | 183.4 | **405** | 1.72× |
+
+### Multi-GPU DeepSeek-V4.1-Flash (`8× H100` & `4× H100` — OpenEvals Local LLM Leaderboard #1 / #3 / #4 / #6)
+
+Same-machine comparison against `llama.cpp` (`525dba5`, CUDA 13.0 `sm_90a`, `-fa on -ngl 999 -sm layer`; best DSpark setting `n_max=3, pmin=0.1`) on identical 18 MT-Bench / HumanEval / GSM8K token-ID prompts (`n=256`, greedy). Every GGUFlash configuration is **18/18 256-token bit-exact** between plain and DSpark (`90/90` pairs total, `23,040/23,040` tokens), and `--ple-cpu` saves `25.6–31.5 GiB/GPU` with only `0.4–1.4%` latency overhead (bit-exact with `--ple-gpu`).
+
+| Quantization | GPUs & PLE | VRAM / GPU | llama.cpp plain | llama.cpp + DSpark (best) | GGUFlash plain | GGUFlash + DSpark | vs llama.cpp plain | vs llama.cpp + DSpark |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `UD-Q2_K_XL` (312 GiB) | 8× H100 (`--ple-gpu`) | 44.7 GiB | 67.0 *(tensor: 33.2)* | 107.4 *(n_max=5: 103.7)* | 109.6 | **306.3** *(peak 406.4)* | **4.57×** | **2.85×** |
+| `UD-Q2_K_XL` (312 GiB) | 4× H100 (`--ple-cpu`) | 54.2 GiB | 69.4 *(tensor: 47.9)* | 112.3 *(n_max=5: 108.5)* | 105.8 | **248.5** *(peak 327.5)* | **3.58×** | **2.21×** |
+| `UD-IQ2_XXS` (280 GiB) | 4× H100 (`--ple-cpu`) | 46.0 GiB | 71.6 | 113.4 *(n_max=5: 106.4)* | 103.9 | **233.5** *(peak 322.1)* | **3.26×** | **2.06×** |
+| `UD-IQ1_S` (217 GiB) | 4× H100 (`--ple-gpu` / `--ple-cpu`) | 65.4 / 39.8 GiB | 78.7 *(tensor: 49.7)* | 117.5 *(n_max=5: 112.2)* | 106.3 / 105.9 | **237.9 / 234.5** | **3.02× / 2.98×** | **2.03× / 2.00×** |
+| `GSQ-RCO IQ2_XXS` (233 GiB) | 4× H100 (`--ple-cpu --ple`) | 41.1 GiB | 76.5 | 119.6 *(n_max=5: 112.6)* | 104.8 | **235.6** *(peak 344.6)* | **3.08×** | **1.97×** |
 
 Prefill, H100, one prompt, best of 3. Both engines read the same token sequences:
 
@@ -109,6 +121,7 @@ GGUFlash picks the matching DFlash 2 draft for each model below automatically.
 | Muse-Glimmer-1.5-30B | [`meta-models/Muse-Glimmer-1.5-30B-GGUF:INT4-Q4_K`](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/tree/main) | [`meta-models/Muse-Glimmer-1.5-30B-assistant`](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant/tree/main) | [`mmproj-Muse-Glimmer-1.5-30B-INT4.gguf`](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/tree/main) |
 | Qwen4-35B-A3B | [`unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/main) | [`incoai/Qwen4-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2/tree/main) | [`mmproj-BF16.gguf`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/main) |
 | Inkling-2-Mini | [`unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M`](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/tree/main) | [`incoai/Inkling-2-Mini-DFlash2`](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2/tree/main) | [`mmproj-BF16.gguf`](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/tree/main) |
+| DeepSeek-V4.1-Flash (`TP=4`/`8`) | [`unsloth/DeepSeek-V4.1-Flash-1214-GGUF`](https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF/tree/main) · [`ISTA-DASLab GSQ-RCO`](https://huggingface.co/ISTA-DASLab/DeepSeek-V4.1-Flash-1214-GSQ-RCO-GGUF/tree/main) | `dspark-DeepSeek-V4.1-Flash-1214-Q8_0.gguf` (DSpark) | — |
 
 Use `--model OWNER/REPO:VARIANT` to select a GGUF variant. The family is read from the GGUF header, so other quantisations of these models work too
 (see [docs/models.md](docs/models.md)). For image input add `--mmproj`, which needs `pip install "gguflash[vision]"`:
@@ -123,6 +136,15 @@ To serve local files offline, point GGUFlash at a GGUF file and an exported draf
 python3 -m gguflash.install.export_draft --kind dflash2 /models/Qwen3.8-27B-DFlash2 /models/drafts/qwen3.8-27b   # once
 gguflash serve --model /models/Qwen3.8-27B-UD-Q4_K_M.gguf --draft /models/drafts/qwen3.8-27b \
   --mmproj /models/mmproj-F16.gguf
+```
+
+For multi-GPU `DeepSeek-V4.1-Flash` (compiled directly with `make`), run `gguflash` with `--tp 8 --ple-gpu` on `8× H100` or `--tp 4 --ple-cpu` on `4× H100` (add `--ple <Engram.gguf>` for split-Engram checkpoints such as `GSQ-RCO`):
+
+```bash
+./gguflash -m DeepSeek-V4.1-Flash-1214-UD-Q2_K_XL-00001-of-00007.gguf --df dspark-DeepSeek-V4.1-Flash-1214-Q8_0.gguf \
+  --tp 8 --ple-gpu --mode compare --list prompts.txt -n 256 --pmin 0.1
+./gguflash -m DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XXS-00001-of-00005.gguf --ple DeepSeek-V4.1-Flash-1214-Engram-IQ4_NL.gguf \
+  --df dspark-DeepSeek-V4.1-Flash-1214-Q8_0.gguf --tp 4 --ple-cpu --mode compare --list prompts.txt -n 256 --pmin 0.1
 ```
 
 Local paths never touch the network. Drafts are downloaded from their authors' repositories and are never redistributed here.
@@ -175,6 +197,7 @@ per-row states that is folded into the committed state with the same fused arith
 
 ## News
 
+- **2026-12** — Added multi-GPU `DeepSeek-V4.1-Flash` (`deepseek41`) support (`TP=4`/`TP=8` NVLink P2P, 40-layer 384+1 MoE, 4-stream mHC, MLA + KV compression + Lightning Indexer, L1/L14 Engram PLE with zero-copy pinned CPU mode `--ple-cpu` and external `--ple` GGUF overlay, unified 16-format INT8 tensor-core `QMat` covering `UD-Q2_K_XL`, `UD-IQ2_XXS`, `UD-IQ1_S`, `GSQ-RCO IQ2_XXS`, and DSpark 5-token speculation with full CUDA Graphs): up to **306.3 tok/s** on `8× H100` (**4.57×** `llama.cpp` plain, **2.85×** `llama.cpp + DSpark`) and **233.5–248.5 tok/s** on `4× H100` (**2.98–3.58×** `llama.cpp` plain, **1.97–2.21×** `llama.cpp + DSpark`), `90/90` bit-exact.
 - **2026-12** — Added full `Inkling-2-Mini` (`inkling2_loop`) support (24-layer → 48-visit looped MoE with 5:1 SWA-1024 / full relative-position attention, 4-tap short convolutions, 128 SiTU experts, rank-64 loop message controllers, 6-visit block attention residuals, DFlash 2 + sparse `top_k=16` selector + adaptive margin truncation, vision tower, lanes, paged and int8 KV cache; fits in 18.2 GiB VRAM): up to 408 tok/s and 1.77× `llama.cpp` + DFlash 2 on H100.
 - **2026-12** — Added full `Qwen4-35B-A3B` (`qwen4exp`) support (20.5B-param Per-Layer Embedding with automatic zero-copy host mapping on <48 GiB GPUs, 4-stream DSV4 Hyper-Connections, 30 GDN + 10 QSA sparse-attention layers, 256-expert MoE, DFlash 2 + candidate selector, vision tower, lanes, paged and int8 KV cache): up to 567 tok/s and 2.11× `llama.cpp` + DFlash 2 on H100.
 - **2026-12** — Added full `Muse-Glimmer-1.5-30B` support (DFlash 2 speculation with candidate selector, sliding-window + full attention, vision tower, lanes, paged and int8 KV cache): up to 710 tok/s and 7.7× `llama.cpp` plain on H100.
@@ -203,7 +226,7 @@ GGUFlash builds on publicly released work — the draft checkpoints it uses, and
 - **Splash** — the local Apple-silicon engine whose design GGUFlash follows on CUDA. <https://github.com/incoai/splash>
 - **DFlash** — block-diffusion speculative decoding: <https://github.com/z-lab/dflash>
 - **DFlash 2** (Qwen3.8-27B, Qwen3.6-35B-A3B, Qwen4-35B-A3B, Muse-Glimmer-1.5-30B and Inkling-2-Mini drafts) — [`incoai/Qwen3.8-27B-DFlash2`](https://huggingface.co/incoai/Qwen3.8-27B-DFlash2) · [`incoai/Qwen3.6-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen3.6-35B-A3B-DFlash2) · [`incoai/Qwen4-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2) · [`meta-models/Muse-Glimmer-1.5-30B-assistant`](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant) · [`incoai/Inkling-2-Mini-DFlash2`](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2)
-- **Models** — [Qwen3.8-27B](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) · [Qwen3.6-35B-A3B](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF) · [Qwen4-35B-A3B](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) · [Muse-Glimmer-1.5-30B](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF) · [Inkling-2-Mini](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF)
+- **Models** — [Qwen3.8-27B](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) · [Qwen3.6-35B-A3B](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF) · [Qwen4-35B-A3B](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) · [Muse-Glimmer-1.5-30B](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF) · [Inkling-2-Mini](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF) · [DeepSeek-V4.1-Flash (Unsloth)](https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF) · [DeepSeek-V4.1-Flash (GSQ-RCO)](https://huggingface.co/ISTA-DASLab/DeepSeek-V4.1-Flash-1214-GSQ-RCO-GGUF)
 - **Baseline** — `llama.cpp` (commit f5100a8), MIT: <https://github.com/ggml-org/llama.cpp>
 
 ## Contributing

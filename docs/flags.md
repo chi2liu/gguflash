@@ -1,7 +1,7 @@
 # Engine flags and environment switches
 
 The engine is one binary, `gguflash`. It reads `general.architecture` from the GGUF given with `-m` and runs the matching model family
-(`qwen3` = Qwen3-8B dense, `qwen35` = Qwen3.8-27B GDN hybrid, `qwen35moe` = Qwen3.6-35B-A3B MoE, `muse-glimmer` = Muse-Glimmer-1.5-30B, `qwen4exp` = Qwen4-35B-A3B, `inkling2_loop` = Inkling-2-Mini). `--family NAME` or `GGUFLASH_FAMILY=NAME`
+(`qwen3` = Qwen3-8B dense, `qwen35` = Qwen3.8-27B GDN hybrid, `qwen35moe` = Qwen3.6-35B-A3B MoE, `muse-glimmer` = Muse-Glimmer-1.5-30B, `qwen4exp` = Qwen4-35B-A3B, `inkling2_loop` = Inkling-2-Mini, `deepseek41` = DeepSeek-V4.1-Flash). `--family NAME` or `GGUFLASH_FAMILY=NAME`
 overrides the detection. The Python launcher (`python3 -m install ...`, see [package.md](package.md)) wraps the common cases;
 everything below is the engine's own interface and stays stable across the launcher.
 
@@ -33,6 +33,10 @@ everything below is the engine's own interface and stays stable across the launc
 | `--mode vcheck`, `--mode vembed` | qwen35, qwen35moe, muse, qwen4exp, inkling2_loop | teacher-forced check of an image prompt against reference tokens; dump the image embeddings (tower check) |
 | `--ngmax N` | qwen35, qwen35moe | longest n-gram lookup draft |
 | `--draft N`, `--dfng N`, `--wide X`, `-k N`, `--ngmin N`, `--ngmax N`, `--kmax N`, `--cd X`, `--cv X` | qwen3 | tuning of the 8B speculation policy (draft length, n-gram lookup, adaptive thresholds); defaults are the benchmarked ones |
+| `--tp 4\|8` | deepseek41 | tensor-parallel GPU count (auto-selects 8 or 4 from visible GPUs) |
+| `--ple-cpu`, `--ple-gpu` | deepseek41 | place the Engram PLE table in zero-copy pinned CPU memory (`--ple-cpu`, 0 GiB VRAM) or GPU HBM (`--ple-gpu`); auto-selects when omitted |
+| `--ple FILE.gguf`, `--ple-gguf FILE.gguf` | deepseek41 | overlay a separate Engram PLE GGUF (e.g. `DeepSeek-V4.1-Flash-1214-Engram-IQ4_NL.gguf`) |
+| `--mode plain\|dspark\|compare`, `--pmin P`, `--profile`, `--no-graph` | deepseek41 | DSpark speculative decoding, paired plain-vs-DSpark parity benchmark, draft confidence threshold, step latency profiler, CUDA Graph toggle |
 
 ## Environment switches
 
