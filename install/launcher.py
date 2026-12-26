@@ -16,7 +16,7 @@ from importlib import import_module
 
 from . import hub, paths
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 
 def _sibling(module):
     """Import server modules both from a source checkout (top-level `server`) and from the wheel (`gguflash.server`)."""
