@@ -13,18 +13,18 @@
 **GGUFlash 是面向 NVIDIA GPU 的量化 GGUF 模型推理引擎，又快又无损。** 它直接读取与 `llama.cpp` 相同的 GGUF 文件、无需转换，并用输出
 **与普通解码逐字节一致** 的投机解码突破单流解码的显存带宽瓶颈：在单张 H100 上比 `llama.cpp` 普通解码最快 **7.7 倍**。
 
-GGUFlash 直接读取 Qwen3.8-27B、Qwen3.6-35B-A3B、Qwen4-35B-A3B、Muse-Glimmer-1.5-30B 和 Inkling-2-Mini 的 GGUF 文件，配合 DFlash 2 块扩散草稿模型，并提供
-OpenAI 兼容服务端，支持前缀缓存、图片输入与并发请求。投机解码只改变速度，不改变任何别的东西。
+GGUFlash 已原生支持 [OpenEvals Local LLM Leaderboard](https://huggingface.co/spaces/OpenEvals/local-llm-leaderboard) 上的大部分头部模型——既覆盖多卡榜首家族 `DeepSeek-V4.1-Flash`（包括 `#1 UD-Q2_K_XL`、`#3 UD-IQ2_XXS`、`#4 UD-IQ1_S`、`#6 GSQ-RCO IQ2_XXS` 以及 `UD-IQ1_M`/`UD-Q3_K_XL`/`UD-Q4_K_XL`，基于 `TP=4`/`TP=8` NVLink P2P + DSpark + CPU 零拷贝 Engram），也覆盖单卡头部模型 Qwen4-35B-A3B、Qwen3.6-35B-A3B、Qwen3.8-27B、Muse-Glimmer-1.5-30B 和 Inkling-2-Mini（配合 DFlash 2 块扩散草稿与 OpenAI 兼容服务端，支持前缀缓存、图片输入与并发请求）。投机解码只改变速度，不改变任何别的东西。
 
 ## 亮点
 
+- 🏆 **原生覆盖 [OpenEvals Local LLM Leaderboard](https://huggingface.co/spaces/OpenEvals/local-llm-leaderboard) 大部分头部模型。** 直接支持总榜前 6 中的 4 个 `DeepSeek-V4.1-Flash` 量化变体（`#1 UD-Q2_K_XL`、`#3 UD-IQ2_XXS`、`#4 UD-IQ1_S`、`#6 GSQ-RCO IQ2_XXS`；在 `4× H100` 上比榜单 `2× H200` `llama.cpp` 快 **6.5–7.4 倍**，`8× H100` 上最高快 **9.1 倍**），同时覆盖单卡头部模型（`Qwen4-35B-A3B`、`Qwen3.6-35B-A3B`、`Qwen3.8-27B`、`Muse-Glimmer-1.5-30B`、`Inkling-2-Mini`）。
 - 🔥 **比 `llama.cpp` 最快快 7.7 倍，输出完全不变。** 相对 `llama.cpp` 使用同一份 DFlash 2 草稿模型快 **1.29–2.11 倍**，
   相对其普通解码快 **2.2–7.7 倍**。仅普通解码在 H100 上也已比 `llama.cpp` 快 1.26–1.44 倍。
 - 🎯 **投机解码逐字节一致，且每一次运行都做了校验。** 在五个模型家族共 3,600 次 H100 基准运行中，3,600 次的投机解码输出与普通解码完全相同——包括贪心与采样，
   以及长达 30K token 的提示。没有质量折衷，也没有近似。
 - ⚡ **高速预填充**（对比完全相同的 token 序列；Qwen3.6-35B-A3B：18–26K 对 5.1–7.9K tok/s；Qwen4-35B-A3B：最高 18.3K tok/s；Qwen3.8-27B：6.2–6.7K 对 2.0–2.7K；Muse-Glimmer-1.5-30B：最高 4.1K tok/s；Inkling-2-Mini：48 次循环访问下最高 1.59K tok/s）。
 - 🧩 **专为难以加速的模型而做。** Gated DeltaNet 混合模型、逐层嵌入（PLE）+ 4 流 DSV4 超连接 + QSA 稀疏注意力、24 层→48 次循环访问 MoE（含 4 抽头短卷积与分块注意力残差）、128/256 专家 MoE，以及滑动窗口 + 全局注意力混合架构：状态磁带与确定性验证/折叠内核让被拒绝的草稿既不需要撤销、也不需要重算。
-- 📦 **直接使用你已有的 GGUF 文件。** 支持 Q4_K、Q5_K、Q6_K、Q8_0、IQ4_XS 和 IQ4_NL，包括混合精度的 `UD-Q4_K_M` 文件，无需任何转换。
+- 📦 **直接使用你已有的 GGUF 文件。** 单卡模型支持 Q4_K、Q5_K、Q6_K、Q8_0、IQ4_XS 和 IQ4_NL；`DeepSeek-V4.1-Flash` 引擎内置统一 16 格式 INT8 张量核 `QMat` 后端（`Q8_0`、`MXFP4`、`Q6_K`、`Q5_K`、`Q4_K`、`Q3_K`、`Q2_K`、`IQ4_XS`、`IQ3_XXS/S`、`IQ2_XXS/XS/S`、`IQ1_S/M`、`Q1_0`、`BF16`，覆盖 `UD-Q2_K_XL`、`UD-IQ2_XXS`、`UD-IQ1_S`、`GSQ-RCO IQ2_XXS`），无需任何转换。
 - 🚀 **一条命令，无需编译。** `pip install gguflash` —— wheel 内已含预编译的 CUDA 引擎，cuBLAS 来自 NVIDIA 官方 wheel。
 - 🖥️ **是服务端，不只是内核。** OpenAI 兼容 API、前缀缓存、图片输入、并发投机 lane、分页与 int8 KV 缓存。
 - 💻 **跑在你手头已有的 GPU 上。** H100、H200、A100、A10、L4、L40S、RTX 30/40/50 系列以及 RTX PRO 6000，覆盖所有 `sm_80+` 的 NVIDIA GPU。
@@ -55,6 +55,18 @@ OpenAI 兼容服务端，支持前缀缓存、图片输入与并发请求。投�
 | Inkling-2-Mini | MT-Bench | 128.9 | 198 | 182.0 | **340** | 1.72× |
 | | HumanEval | 128.7 | 230 | 181.3 | **408** | 1.77× |
 | | GSM8K | 127.6 | 235 | 183.4 | **405** | 1.72× |
+
+### 多卡 DeepSeek-V4.1-Flash（`8× H100` 与 `4× H100` —— OpenEvals Local LLM Leaderboard #1 / #3 / #4 / #6）
+
+同机对比 `llama.cpp`（`525dba5`，CUDA 13.0 `sm_90a`，`-fa on -ngl 999 -sm layer`；DSpark 取其最优配置 `n_max=3, pmin=0.1`），统一 18 条 MT-Bench / HumanEval / GSM8K 精确相同 token ID 提示（`n=256`，贪心解码）。全部 5 组 GGUFlash 配置共 **90/90 对（23,040/23,040 token）** 普通解码与 DSpark 逐 token 100% 一致；`--ple-cpu` 可每卡节省 `25.6–31.5 GiB` 显存，延迟开销仅 `0.4–1.4%` 且与 `--ple-gpu` 逐位一致。
+
+| 量化版本 | GPU 与 PLE 放置 | 显存 / 卡 | llama.cpp 普通 | llama.cpp + DSpark（最优） | GGUFlash 普通 | GGUFlash + DSpark | 相对 llama.cpp 普通 | 相对 llama.cpp + DSpark |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `UD-Q2_K_XL` (312 GiB) | 8× H100 (`--ple-gpu`) | 44.7 GiB | 67.0 *(tensor: 33.2)* | 107.4 *(n_max=5: 103.7)* | 109.6 | **306.3** *(峰值 406.4)* | **4.57×** | **2.85×** |
+| `UD-Q2_K_XL` (312 GiB) | 4× H100 (`--ple-cpu`) | 54.2 GiB | 69.4 *(tensor: 47.9)* | 112.3 *(n_max=5: 108.5)* | 105.8 | **248.5** *(峰值 327.5)* | **3.58×** | **2.21×** |
+| `UD-IQ2_XXS` (280 GiB) | 4× H100 (`--ple-cpu`) | 46.0 GiB | 71.6 | 113.4 *(n_max=5: 106.4)* | 103.9 | **233.5** *(峰值 322.1)* | **3.26×** | **2.06×** |
+| `UD-IQ1_S` (217 GiB) | 4× H100 (`--ple-gpu` / `--ple-cpu`) | 65.4 / 39.8 GiB | 78.7 *(tensor: 49.7)* | 117.5 *(n_max=5: 112.2)* | 106.3 / 105.9 | **237.9 / 234.5** | **3.02× / 2.98×** | **2.03× / 2.00×** |
+| `GSQ-RCO IQ2_XXS` (233 GiB) | 4× H100 (`--ple-cpu --ple`) | 41.1 GiB | 76.5 | 119.6 *(n_max=5: 112.6)* | 104.8 | **235.6** *(峰值 344.6)* | **3.08×** | **1.97×** |
 
 预填充（H100，单条提示，取 3 次最好成绩；两个引擎读取完全相同的 token 序列）：
 
@@ -107,6 +119,7 @@ GGUFlash 会自动为下列模型选择匹配的 DFlash 2 草稿模型。
 | Muse-Glimmer-1.5-30B | [`meta-models/Muse-Glimmer-1.5-30B-GGUF:INT4-Q4_K`](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/tree/main) | [`meta-models/Muse-Glimmer-1.5-30B-assistant`](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant/tree/main) | [`mmproj-Muse-Glimmer-1.5-30B-INT4.gguf`](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/tree/main) |
 | Qwen4-35B-A3B | [`unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/main) | [`incoai/Qwen4-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2/tree/main) | [`mmproj-BF16.gguf`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/main) |
 | Inkling-2-Mini | [`unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M`](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/tree/main) | [`incoai/Inkling-2-Mini-DFlash2`](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2/tree/main) | [`mmproj-BF16.gguf`](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/tree/main) |
+| DeepSeek-V4.1-Flash (`TP=4`/`8`) | [`unsloth/DeepSeek-V4.1-Flash-1214-GGUF`](https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF/tree/main) · [`ISTA-DASLab GSQ-RCO`](https://huggingface.co/ISTA-DASLab/DeepSeek-V4.1-Flash-1214-GSQ-RCO-GGUF/tree/main) | `dspark-DeepSeek-V4.1-Flash-1214-Q8_0.gguf`（DSpark） | — |
 
 用 `--model OWNER/REPO:VARIANT` 选择 GGUF 变体。模型家族是从 GGUF 文件头读出的，因此这些模型的其他量化版本同样可用
 （见 [docs/models.md](docs/models.md)）。如需图片输入请加 `--mmproj`，并安装 `pip install "gguflash[vision]"`：
@@ -121,6 +134,15 @@ gguflash serve --model unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M --mmproj unsloth/Qwen3
 python3 -m gguflash.install.export_draft --kind dflash2 /models/Qwen3.8-27B-DFlash2 /models/drafts/qwen3.8-27b   # 只需一次
 gguflash serve --model /models/Qwen3.8-27B-UD-Q4_K_M.gguf --draft /models/drafts/qwen3.8-27b \
   --mmproj /models/mmproj-F16.gguf
+```
+
+多卡 `DeepSeek-V4.1-Flash`（使用 `make` 编译后直接运行）可在 `8× H100` 上使用 `--tp 8 --ple-gpu`，或在 `4× H100` 上使用 `--tp 4 --ple-cpu`（对于 `GSQ-RCO` 等独立 Engram GGUF 额外传入 `--ple <Engram.gguf>`）：
+
+```bash
+./gguflash -m DeepSeek-V4.1-Flash-1214-UD-Q2_K_XL-00001-of-00007.gguf --df dspark-DeepSeek-V4.1-Flash-1214-Q8_0.gguf \
+  --tp 8 --ple-gpu --mode compare --list prompts.txt -n 256 --pmin 0.1
+./gguflash -m DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XXS-00001-of-00005.gguf --ple DeepSeek-V4.1-Flash-1214-Engram-IQ4_NL.gguf \
+  --df dspark-DeepSeek-V4.1-Flash-1214-Q8_0.gguf --tp 4 --ple-cpu --mode compare --list prompts.txt -n 256 --pmin 0.1
 ```
 
 本地路径完全不会访问网络。草稿模型均从原作者仓库下载，本仓库不重新分发。
@@ -172,6 +194,7 @@ print(client.chat.completions.create(model="qwen", messages=[{"role": "user", "c
 
 ## 新闻
 
+- **2026-12** —— 新增多卡 `DeepSeek-V4.1-Flash`（`deepseek41`）支持（`TP=4`/`TP=8` NVLink P2P、40 层 384+1 MoE、4 流 mHC、MLA + KV 压缩 + Lightning Indexer、L1/L14 Engram PLE 与零拷贝固定主机内存模式 `--ple-cpu` 及独立 `--ple` 叠加、统一 16 格式 INT8 张量核 `QMat` 覆盖 `UD-Q2_K_XL` / `UD-IQ2_XXS` / `UD-IQ1_S` / `GSQ-RCO IQ2_XXS`，以及全图 CUDA Graph + DSpark 5-token 投机解码）：`8× H100` 最高 **306.3 tok/s**（`llama.cpp` 普通解码的 **4.57 倍**、`llama.cpp + DSpark` 的 **2.85 倍**），`4× H100` 达 **233.5–248.5 tok/s**（`llama.cpp` 普通解码的 **2.98–3.58 倍**、`llama.cpp + DSpark` 的 **1.97–2.21 倍**），`90/90` 逐位一致。
 - **2026-12** —— 新增 `Inkling-2-Mini`（`inkling2_loop`）全功能支持（24 层→48 次循环访问 MoE、5:1 SWA-1024 / 全局相对位置注意力、4 抽头短卷积、128 个 SiTU 专家、rank-64 循环消息控制器、6 次访问分块注意力残差、DFlash 2 + 稀疏 `top_k=16` 选择器 + 自适应置信截断、视觉编码塔、并发 lanes、分页与 int8 KV 缓存；仅需 18.2 GiB 显存）：H100 单流解码最高 408 tok/s，达 `llama.cpp` + DFlash 2 的 1.77 倍。
 - **2026-12** —— 新增 `Qwen4-35B-A3B`（`qwen4exp`）全功能支持（20.5B 参数逐层嵌入 PLE + `<48 GiB` GPU 自动零拷贝主机映射、4 流 DSV4 超连接、30 层 GDN + 10 层 QSA 稀疏注意力、256 专家 MoE、DFlash 2 + 候选选择器、视觉编码塔、并发 lanes、分页与 int8 KV 缓存）：H100 单流解码最高 567 tok/s，达 `llama.cpp` + DFlash 2 的 2.11 倍。
 - **2026-12** —— 新增 `Muse-Glimmer-1.5-30B` 全功能支持（DFlash 2 + 候选选择器投机解码、滑动窗口 + 全局注意力、视觉编码塔、并发 lanes、分页与 int8 KV 缓存）：H100 单流解码最高 710 tok/s，达 `llama.cpp` 普通解码的 7.7 倍。
@@ -200,7 +223,7 @@ GGUFlash 建立在公开发布的工作之上——包括它使用的草稿权�
 - **Splash** —— 本项目的设计来源，Apple 芯片上的本地推理引擎。 <https://github.com/incoai/splash>
 - **DFlash** —— 块扩散投机解码方法：<https://github.com/z-lab/dflash>
 - **DFlash 2**（Qwen3.8-27B、Qwen3.6-35B-A3B、Qwen4-35B-A3B、Muse-Glimmer-1.5-30B 与 Inkling-2-Mini 草稿）—— [`incoai/Qwen3.8-27B-DFlash2`](https://huggingface.co/incoai/Qwen3.8-27B-DFlash2) · [`incoai/Qwen3.6-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen3.6-35B-A3B-DFlash2) · [`incoai/Qwen4-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2) · [`meta-models/Muse-Glimmer-1.5-30B-assistant`](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant) · [`incoai/Inkling-2-Mini-DFlash2`](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2)
-- **模型** —— [Qwen3.8-27B](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) · [Qwen3.6-35B-A3B](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF) · [Qwen4-35B-A3B](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) · [Muse-Glimmer-1.5-30B](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF) · [Inkling-2-Mini](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF)
+- **模型** —— [Qwen3.8-27B](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) · [Qwen3.6-35B-A3B](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF) · [Qwen4-35B-A3B](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) · [Muse-Glimmer-1.5-30B](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF) · [Inkling-2-Mini](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF) · [DeepSeek-V4.1-Flash (Unsloth)](https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF) · [DeepSeek-V4.1-Flash (GSQ-RCO)](https://huggingface.co/ISTA-DASLab/DeepSeek-V4.1-Flash-1214-GSQ-RCO-GGUF)
 - **基线** —— `llama.cpp`（commit f5100a8），MIT：<https://github.com/ggml-org/llama.cpp>
 
 ## 参与贡献
