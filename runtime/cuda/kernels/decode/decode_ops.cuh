@@ -67,6 +67,79 @@ __global__ void __launch_bounds__(1024) rmsnorm_quant(const float* x, const floa
   for (int i = 0; i < GPW; i++) quant_store(v[i] * rs * wv[i], r, warp * GPW + i, NG, xB, xsc, lane);
 }
 
+// 8-thread subwarp float4 -> packed uint32_t B-fragment int8 store (byte-exact to quant_store, 4x fewer LDG/STG + 3-step shfl)
+__device__ __forceinline__ void quant_store4(float4 v, int r, int group, int ngroups, int8_t* xB, float2* xsc, int l8) {
+  float amax = fmaxf(fmaxf(fabsf(v.x), fabsf(v.y)), fmaxf(fabsf(v.z), fabsf(v.w)));
+#pragma unroll
+  for (int o = 4; o > 0; o >>= 1) amax = fmaxf(amax, __shfl_xor_sync(0xffffffffu, amax, o));
+  const float d = amax / 127.f;
+  const float id = d > 0.f ? 1.f / d : 0.f;
+  const int q0 = __float2int_rn(v.x * id), q1 = __float2int_rn(v.y * id);
+  const int q2 = __float2int_rn(v.z * id), q3 = __float2int_rn(v.w * id);
+  int sum = q0 + q1 + q2 + q3;
+#pragma unroll
+  for (int o = 4; o > 0; o >>= 1) sum += __shfl_xor_sync(0xffffffffu, sum, o);
+  const uint32_t pk = ((uint32_t)(uint8_t)(int8_t)q0) | (((uint32_t)(uint8_t)(int8_t)q1) << 8) |
+                      (((uint32_t)(uint8_t)(int8_t)q2) << 16) | (((uint32_t)(uint8_t)(int8_t)q3) << 24);
+  const int nt = r >> 3, col = r & 7, half = l8 >> 2, t4 = l8 & 3;
+  const size_t base = ((size_t)nt * ngroups + group) * 32;
+  *(uint32_t*)(xB + (base + col * 4 + t4) * 8 + half * 4) = pk;
+  if (l8 == 0) xsc[((size_t)nt * ngroups + group) * 8 + col] = make_float2(d, (float)sum);
+}
+
+// Fused Split-K reduction + residual add + optional tap copy + RMSNorm + B-fragment int8 quantization.
+// Vectorized float4 (LDG.E.128 / STG.E.128) + packed uint32 xB stores; block = GPW * 128 (2 float4s/thr).
+template <int GPW, int SK>
+__global__ void __launch_bounds__(GPW * 128)
+sk_add_rmsnorm_quant(float* x, const float* __restrict__ skbuf, const float* __restrict__ w,
+                     int8_t* xB, float2* xsc, float eps, int R, float* tap_dst, int tap_idx) {
+  pdl_trigger();
+  constexpr int K = GPW * 1024, K4 = K >> 2, NG = K >> 5, NW = GPW * 4;
+  const int r = blockIdx.x, warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+  const int sub = lane >> 3, l8 = lane & 7;
+  const float4* w4 = (const float4*)w;
+  float4 wv[2];
+#pragma unroll
+  for (int i = 0; i < 2; i++) {
+    const int grp = (warp * 2 + i) * 4 + sub;
+    wv[i] = w4[grp * 8 + l8];
+  }
+  pdl_wait();
+  float4* xr4 = (float4*)(x + (size_t)r * K);
+  const float4* sk4 = (const float4*)skbuf;
+  float4* tap4 = tap_dst ? (float4*)(tap_dst + (size_t)r * (5 * K) + (size_t)tap_idx * K) : nullptr;
+  float4 v[2]; float ss = 0.f;
+#pragma unroll
+  for (int i = 0; i < 2; i++) {
+    const int grp = (warp * 2 + i) * 4 + sub;
+    const int idx4 = grp * 8 + l8;
+    float4 s = xr4[idx4];
+#pragma unroll
+    for (int sk = 0; sk < SK; sk++) {
+      const float4 p = sk4[((size_t)sk * R + r) * K4 + idx4];
+      s.x += p.x; s.y += p.y; s.z += p.z; s.w += p.w;
+    }
+    xr4[idx4] = s;
+    if (tap4) tap4[idx4] = s;
+    v[i] = s;
+    ss = fmaf(s.x, s.x, ss); ss = fmaf(s.y, s.y, ss);
+    ss = fmaf(s.z, s.z, ss); ss = fmaf(s.w, s.w, ss);
+  }
+  ss = warp_sum(ss);
+  __shared__ float red[32];
+  if (lane == 0) red[warp] = ss;
+  __syncthreads();
+  float tot = warp_sum(lane < NW ? red[lane] : 0.f);
+  const float rs = rsqrtf(tot / K + eps);
+#pragma unroll
+  for (int i = 0; i < 2; i++) {
+    const int grp = (warp * 2 + i) * 4 + sub;
+    const float4 y = make_float4(v[i].x * rs * wv[i].x, v[i].y * rs * wv[i].y,
+                                 v[i].z * rs * wv[i].z, v[i].w * rs * wv[i].w);
+    quant_store4(y, r, grp, NG, xB, xsc, l8);
+  }
+}
+
 // per-head q/k rmsnorm + rope + kv write.  grid (R, 48): 0..31 q, 32..39 k, 40..47 v.  block 128
 template <class C = Ctl>   // C: Ctl or LCtl (lanes)
 __global__ void qkrope_kernel(float* q, const float* kk, const float* vv, const float* qn, const float* kn,
@@ -206,6 +279,19 @@ __global__ void silu_quant(const float* gate, const float* up, int8_t* fB, float
   float g = gate[o], u = up[o];
   quant_store(g / (1.f + __expf(-g)) * u, r, gi, FFN / 32, fB, fsc, lane);
 }
+// Vectorized float4 SiLU + B-fragment int8 quant: grid (R, FFN / 256), block 64 (2 warps = 8 Q8_1 groups, byte-exact to silu_quant)
+__global__ void __launch_bounds__(64) silu_quant4(const float* __restrict__ gate, const float* __restrict__ up, int8_t* fB, float2* fsc, int FFN) {
+  pdl_trigger(); pdl_wait();
+  const int r = blockIdx.x, tid = threadIdx.x;
+  const int gi = blockIdx.y * 8 + (tid >> 3), l8 = tid & 7;
+  const size_t o4 = ((size_t)r * FFN >> 2) + (size_t)gi * 8 + l8;
+  const float4 g = ((const float4*)gate)[o4], u = ((const float4*)up)[o4];
+  const float4 y = make_float4(g.x / (1.f + __expf(-g.x)) * u.x,
+                               g.y / (1.f + __expf(-g.y)) * u.y,
+                               g.z / (1.f + __expf(-g.z)) * u.z,
+                               g.w / (1.f + __expf(-g.w)) * u.w);
+  quant_store4(y, r, gi, FFN >> 5, fB, fsc, l8);
+}
 
 struct Best { float v; int i; };
 __global__ void copy_drafts(const int* dhist, Ctl* tctl, int k) {
@@ -278,9 +364,6 @@ __global__ void argmax2(const Best* pb, int nb, int* out, Ctl* ctl, int* hist, i
     }
   }
 }
-
-
-
 template <int NW, int GPW>
 __global__ void __launch_bounds__(NW * 32) rmsnorm_quant_n(const float* x, const float* w, int8_t* xB, float2* xsc, float eps) {
   pdl_trigger(); pdl_wait();

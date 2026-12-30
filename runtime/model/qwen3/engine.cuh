@@ -1,40 +1,55 @@
 #pragma once
 // lc != nullptr: lanes pass (rows of several sequences packed; engine/lanes.cuh)
-static void enqueue_forward(const Model& m, const Bufs& b, int R, int mode, cudaStream_t st, const LCtl* lc = nullptr) {
+static void enqueue_forward_spl(const Model& m, const Bufs& b, int R, int mode, cudaStream_t st, const LCtl* lc, int spl) {
   const int H = m.H, QD = m.QD, KVD = m.KVD, FFN = m.FF;
+  float* skbuf = get_sk_buf(st);
   g_kid = 0;
   if (m.emb_fmt == F_Q4K) launch(embed_q4k, R, 256, st, (const uint8_t*)m.emb, (const Ctl*)b.ctl, b.x, H); else launch(embed_q6k, R, 256, st, (const uint8_t*)m.emb, (const Ctl*)b.ctl, b.x, H);
   auto norm = [&](const float* w) { g_kid = 1; if (H == 4096) launch(rmsnorm_quant<4>, R, 1024, st, (const float*)b.x, w, b.xB, b.xsc, m.eps); else launch(rmsnorm_quant<1>, R, 1024, st, (const float*)b.x, w, b.xB, b.xsc, m.eps); };
+  norm(m.layers[0].an);
   for (int l = 0; l < m.L; l++) {
     const Layer& L = m.layers[l];
-    norm(L.an);
     gemv(R, b.xB, b.xsc, H, {mkseg(L.q, b.q, QD, 0), mkseg(L.k, b.k, KVD, 0), mkseg(L.v, b.v, KVD, 0)}, st);
     if (lc) {
     g_kid = 3; if (m.kvq8) launch(qkrope_q8<LCtl>, dim3(R, m.NH + 2 * m.NKV), 128, st, b.q, (const float*)b.k, (const float*)b.v, (const float*)L.qn, (const float*)L.kn, (int8_t*)L.Kc, (int8_t*)L.Vc, L.Ksc, L.Vsc, lc, m.ka(), m.base, m.eps, m.NH, m.NKV); else launch(qkrope_kernel<LCtl>, dim3(R, m.NH + 2 * m.NKV), 128, st, b.q, (const float*)b.k, (const float*)b.v, (const float*)L.qn, (const float*)L.kn, L.Kc, L.Vc, lc, m.ka(), m.base, m.eps, m.NH, m.NKV);
     g_kid = 4;
-    if (m.G == 4) { if (m.kvq8) launch(attn_split_q8<4, LCtl>, dim3(NSPL, m.NKV, R), 128, st, (const float*)b.q, (const int8_t*)L.Kc, (const int8_t*)L.Vc, (const float*)L.Ksc, (const float*)L.Vsc, b.part, b.ml, lc, m.ka(), m.NH, m.NKV); else launch(attn_split<4, LCtl>, dim3(NSPL, m.NKV, R), 128, st, (const float*)b.q, (const half*)L.Kc, (const half*)L.Vc, b.part, b.ml, lc, m.ka(), m.NH, m.NKV); }
-    else { if (m.kvq8) launch(attn_split_q8<2, LCtl>, dim3(NSPL, m.NKV, R), 128, st, (const float*)b.q, (const int8_t*)L.Kc, (const int8_t*)L.Vc, (const float*)L.Ksc, (const float*)L.Vsc, b.part, b.ml, lc, m.ka(), m.NH, m.NKV); else launch(attn_split<2, LCtl>, dim3(NSPL, m.NKV, R), 128, st, (const float*)b.q, (const half*)L.Kc, (const half*)L.Vc, b.part, b.ml, lc, m.ka(), m.NH, m.NKV); }
+    if (m.G == 4) { if (m.kvq8) launch(attn_split_q8<4, LCtl>, dim3(spl, m.NKV, R), 128, st, (const float*)b.q, (const int8_t*)L.Kc, (const int8_t*)L.Vc, (const float*)L.Ksc, (const float*)L.Vsc, b.part, b.ml, lc, m.ka(), m.NH, m.NKV); else launch(attn_split<4, LCtl>, dim3(spl, m.NKV, R), 128, st, (const float*)b.q, (const half*)L.Kc, (const half*)L.Vc, b.part, b.ml, lc, m.ka(), m.NH, m.NKV); }
+    else { if (m.kvq8) launch(attn_split_q8<2, LCtl>, dim3(spl, m.NKV, R), 128, st, (const float*)b.q, (const int8_t*)L.Kc, (const int8_t*)L.Vc, (const float*)L.Ksc, (const float*)L.Vsc, b.part, b.ml, lc, m.ka(), m.NH, m.NKV); else launch(attn_split<2, LCtl>, dim3(spl, m.NKV, R), 128, st, (const float*)b.q, (const half*)L.Kc, (const half*)L.Vc, b.part, b.ml, lc, m.ka(), m.NH, m.NKV); }
     g_kid = 5; launch(attn_combine<LCtl>, dim3(m.NH, R), 128, st, (const float*)b.part, (const float*)b.ml, b.aB, b.asc, lc, m.NH);
     } else {
     g_kid = 3; if (m.kvq8) launch(qkrope_q8<Ctl>, dim3(R, m.NH + 2 * m.NKV), 128, st, b.q, (const float*)b.k, (const float*)b.v, (const float*)L.qn, (const float*)L.kn, (int8_t*)L.Kc, (int8_t*)L.Vc, L.Ksc, L.Vsc, (const Ctl*)b.ctl, m.ka(), m.base, m.eps, m.NH, m.NKV); else launch(qkrope_kernel<Ctl>, dim3(R, m.NH + 2 * m.NKV), 128, st, b.q, (const float*)b.k, (const float*)b.v, (const float*)L.qn, (const float*)L.kn, L.Kc, L.Vc, (const Ctl*)b.ctl, m.ka(), m.base, m.eps, m.NH, m.NKV);
     g_kid = 4;
-    if (m.G == 4) { if (m.kvq8) launch(attn_split_q8<4>, dim3(NSPL, m.NKV, R), 128, st, (const float*)b.q, (const int8_t*)L.Kc, (const int8_t*)L.Vc, (const float*)L.Ksc, (const float*)L.Vsc, b.part, b.ml, (const Ctl*)b.ctl, m.ka(), m.NH, m.NKV); else launch(attn_split<4>, dim3(NSPL, m.NKV, R), 128, st, (const float*)b.q, (const half*)L.Kc, (const half*)L.Vc, b.part, b.ml, (const Ctl*)b.ctl, m.ka(), m.NH, m.NKV); }
-    else { if (m.kvq8) launch(attn_split_q8<2>, dim3(NSPL, m.NKV, R), 128, st, (const float*)b.q, (const int8_t*)L.Kc, (const int8_t*)L.Vc, (const float*)L.Ksc, (const float*)L.Vsc, b.part, b.ml, (const Ctl*)b.ctl, m.ka(), m.NH, m.NKV); else launch(attn_split<2>, dim3(NSPL, m.NKV, R), 128, st, (const float*)b.q, (const half*)L.Kc, (const half*)L.Vc, b.part, b.ml, (const Ctl*)b.ctl, m.ka(), m.NH, m.NKV); }
+    if (m.G == 4) { if (m.kvq8) launch(attn_split_q8<4>, dim3(spl, m.NKV, R), 128, st, (const float*)b.q, (const int8_t*)L.Kc, (const int8_t*)L.Vc, (const float*)L.Ksc, (const float*)L.Vsc, b.part, b.ml, (const Ctl*)b.ctl, m.ka(), m.NH, m.NKV); else launch(attn_split<4>, dim3(spl, m.NKV, R), 128, st, (const float*)b.q, (const half*)L.Kc, (const half*)L.Vc, b.part, b.ml, (const Ctl*)b.ctl, m.ka(), m.NH, m.NKV); }
+    else { if (m.kvq8) launch(attn_split_q8<2>, dim3(spl, m.NKV, R), 128, st, (const float*)b.q, (const int8_t*)L.Kc, (const int8_t*)L.Vc, (const float*)L.Ksc, (const float*)L.Vsc, b.part, b.ml, (const Ctl*)b.ctl, m.ka(), m.NH, m.NKV); else launch(attn_split<2>, dim3(spl, m.NKV, R), 128, st, (const float*)b.q, (const half*)L.Kc, (const half*)L.Vc, b.part, b.ml, (const Ctl*)b.ctl, m.ka(), m.NH, m.NKV); }
     g_kid = 5; launch(attn_combine<Ctl>, dim3(m.NH, R), 128, st, (const float*)b.part, (const float*)b.ml, b.aB, b.asc, (const Ctl*)b.ctl, m.NH);
     }
-    gemv(R, b.aB, b.asc, QD, {mkseg(L.o, b.x, H, 1)}, st);
-    norm(L.fn);
+    if (H == 4096 && skbuf && gemv_sk_raw(R, b.aB, b.asc, QD, mkseg(L.o, b.x, H, 1), 2, skbuf, st, 4)) {
+      g_kid = 1; launch(sk_add_rmsnorm_quant<4, 2>, R, 512, st, b.x, (const float*)skbuf, (const float*)L.fn, b.xB, b.xsc, m.eps, R, (float*)nullptr, 0);
+    } else {
+      gemv(R, b.aB, b.asc, QD, {mkseg(L.o, b.x, H, 1)}, st);
+      norm(L.fn);
+    }
     gemv(R, b.xB, b.xsc, H, {mkseg(L.gate, b.gate, FFN, 0), mkseg(L.up, b.up, FFN, 0)}, st);
     g_kid = 6; launch(silu_quant, dim3(R, FFN / 128), 128, st, (const float*)b.gate, (const float*)b.up, b.fB, b.fsc, FFN);
-    gemv(R, b.fB, b.fsc, FFN, {mkseg(L.down, b.x, H, 1)}, st);
-    if (g_taps) { static const int tl[5] = {1, 9, 17, 25, 33}; for (int t = 0; t < 5; t++) if (l == tl[t]) { g_kid = 9; launch(copy_tap, R, 1024, st, (const float*)b.x, b.taps, t); } }
+    int tap_idx = -1;
+    if (g_taps) { static const int tl[5] = {1, 9, 17, 25, 33}; for (int t = 0; t < 5; t++) if (l == tl[t]) tap_idx = t; }
+    const float* next_nw = (l + 1 < m.L) ? m.layers[l + 1].an : m.onorm;
+    if (H == 4096 && FFN == 12288 && skbuf && gemv_sk_raw(R, b.fB, b.fsc, FFN, mkseg(L.down, b.x, H, 1), 3, skbuf, st, 4)) {
+      g_kid = 1; launch(sk_add_rmsnorm_quant<4, 3>, R, 512, st, b.x, (const float*)skbuf, next_nw, b.xB, b.xsc, m.eps, R, tap_idx >= 0 ? b.taps : (float*)nullptr, tap_idx >= 0 ? tap_idx : 0);
+    } else {
+      gemv(R, b.fB, b.fsc, FFN, {mkseg(L.down, b.x, H, 1)}, st);
+      if (tap_idx >= 0) { g_kid = 9; launch(copy_tap, R, 1024, st, (const float*)b.x, b.taps, tap_idx); }
+      norm(next_nw);
+    }
   }
-  norm(m.onorm);
   gemv(R, b.xB, b.xsc, H, {mkseg(m.head, b.logits, m.V, 0)}, st);
   if (b.sp && lc) { g_kid = 8; launch(sample_rows<LCtl>, R, 1024, st, (const float*)b.logits, m.V, (size_t)m.V, (const SParams*)b.sp, (LCtl*)lc, b.out, b.hist, 0, 0); return; }
   if (b.sp) { g_kid = 8; launch(sample_rows<Ctl>, R, 1024, st, (const float*)b.logits, m.V, (size_t)m.V, (const SParams*)b.sp, b.ctl, b.out, b.hist, mode, 0); return; }
   g_kid = 7; launch(argmax1, dim3(R, NB), 256, st, (const float*)b.logits, m.V, b.pb, NB);
   g_kid = 8; launch(argmax2, R, 32, st, (const Best*)b.pb, NB, b.out, b.ctl, b.hist, mode);
+}
+static void enqueue_forward(const Model& m, const Bufs& b, int R, int mode, cudaStream_t st, const LCtl* lc = nullptr) {
+  enqueue_forward_spl(m, b, R, mode, st, lc, NSPL);
 }
 
 struct Engine {
@@ -46,6 +61,7 @@ struct Engine {
     m = mm; if (m.npages) { pool.init(m.npages, m.seqs, m.maxp); m.pt = pool.d_pt; }
     if (ext) st = ext; else CK(cudaStreamCreateWithFlags(&st, cudaStreamNonBlocking));
     const int HID = m.H, QD = m.QD, KVD = m.KVD, FFN = m.FF;
+    (void)get_sk_buf();
     CK(cudaMalloc(&b.x, MAXR * HID * 4)); CK(cudaMalloc(&b.q, MAXR * QD * 4));
     CK(cudaMalloc(&b.k, MAXR * KVD * 4)); CK(cudaMalloc(&b.v, MAXR * KVD * 4));
     CK(cudaMalloc(&b.gate, (size_t)MAXR * FFN * 4)); CK(cudaMalloc(&b.up, (size_t)MAXR * FFN * 4));
@@ -70,12 +86,12 @@ struct Engine {
     SParams h; h.temp = temp; h.top_p = top_p; h.top_k = top_k; h.pad = 0; h.seed = seed;
     SParams* d; CK(cudaMalloc(&d, sizeof(SParams))); CK(cudaMemcpy(d, &h, sizeof(SParams), cudaMemcpyHostToDevice)); b.sp = d;
   }
-  cudaGraphExec_t graph(int R, int plain) {
-    auto key = std::make_pair(R, plain);
+  cudaGraphExec_t graph(int R, int plain, int spl = NSPL) {
+    auto key = std::make_pair(R, plain | (spl << 8));
     auto it = graphs.find(key); if (it != graphs.end()) return it->second;
     cudaGraph_t gr; cudaGraphExec_t ex;
     CK(cudaStreamBeginCapture(st, cudaStreamCaptureModeGlobal));
-    enqueue_forward(m, b, R, plain, st);
+    enqueue_forward_spl(m, b, R, plain, st, nullptr, spl);
     CK(cudaStreamEndCapture(st, &gr));
     CK(cudaGraphInstantiate(&ex, gr, 0));
     CK(cudaGraphDestroy(gr));
@@ -94,7 +110,7 @@ struct Engine {
   void run_rows(int seq, int pos0, const int* toks, int n, int* out) {
     int R = bucket(n);
     ctl_consecutive(seq, pos0, toks, n);
-    CK(cudaGraphLaunch(graph(R, 0), st));
+    CK(cudaGraphLaunch(graph(R, 0, nspl_for(pos0 + R)), st));
     CK(cudaMemcpyAsync(out, b.out, R * 4, cudaMemcpyDeviceToHost, st));
     CK(cudaStreamSynchronize(st));
   }

@@ -12,15 +12,15 @@ English | [简体中文](README.zh-CN.md)
 
 **GGUFlash is a fast, lossless inference engine for quantized GGUF models on NVIDIA GPUs.** It reads the same GGUF files as `llama.cpp` — no conversion —
 and breaks the memory-bandwidth limit of single-stream decoding with speculative decoding whose output is **byte-identical** to plain decoding: up to
-**7.7× faster than `llama.cpp` plain** on one H100.
+**9.9× faster than `llama.cpp` plain** (and **2.02–2.34× faster than `llama.cpp + DFlash 2`** across every model and dataset) on one H100.
 
 GGUFlash covers most of the top models on the [OpenEvals Local LLM Leaderboard](https://huggingface.co/spaces/OpenEvals/local-llm-leaderboard) — from multi-GPU `DeepSeek-V4.1-Flash` (`#1 UD-Q2_K_XL`, `#3 UD-IQ2_XXS`, `#4 UD-IQ1_S`, `#6 GSQ-RCO IQ2_XXS`, plus `UD-IQ1_M`/`UD-Q3_K_XL`/`UD-Q4_K_XL` via `TP=4`/`TP=8` NVLink P2P + DSpark + zero-copy CPU Engram) down to single-GPU leaders Qwen4-35B-A3B, Qwen3.6-35B-A3B, Qwen3.8-27B, Muse-Glimmer-1.5-30B and Inkling-2-Mini (with DFlash 2 block-diffusion drafts behind an OpenAI-compatible server with prefix caching, image input and concurrent requests). Speed is the only thing speculation changes.
 
 ## Highlights
 
 - 🏆 **Covers most top models on the [OpenEvals Local LLM Leaderboard](https://huggingface.co/spaces/OpenEvals/local-llm-leaderboard).** Native lossless support for 4 of the top 6 overall leaderboard entries (`DeepSeek-V4.1-Flash` `#1 UD-Q2_K_XL`, `#3 UD-IQ2_XXS`, `#4 UD-IQ1_S`, `#6 GSQ-RCO IQ2_XXS`, running **6.5–7.4× faster** than leaderboard `2× H200` `llama.cpp` numbers on `4× H100` and up to **9.1×** on `8× H100`), alongside leading single-GPU models (`Qwen4-35B-A3B`, `Qwen3.6-35B-A3B`, `Qwen3.8-27B`, `Muse-Glimmer-1.5-30B`, `Inkling-2-Mini`).
-- 🔥 **Up to 7.7× faster than `llama.cpp`, output unchanged.** 1.29–2.11× faster than `llama.cpp` running the same DFlash 2 draft checkpoints,
-  and 2.2–7.7× faster than its plain decoding. Plain decoding alone is already 1.26–1.44× `llama.cpp` on an H100.
+- 🔥 **Up to 9.9× faster than `llama.cpp`, output unchanged.** **2.02–2.34× faster than `llama.cpp` running the same DFlash 2 draft checkpoints**
+  (over 2× across every model and dataset), and **2.6–9.9×** faster than its plain decoding (439–1,113 tok/s across 26B–35B models). Plain decoding alone is already 1.26–1.44× `llama.cpp` on an H100.
 - 🎯 **Byte-identical speculation, checked on every run.** In 3,600 of 3,600 H100 benchmark runs across five model families, speculative decoding produced
   exactly the tokens of plain decoding — greedy and sampled, on prompts up to 30K tokens. No quality trade-off, no approximation.
 - ⚡ **Fast prefill** on identical token sequences (Qwen3.6-35B-A3B: 18–26K vs 5.1–7.9K tok/s; Qwen4-35B-A3B: up to 18.3K tok/s; Qwen3.8-27B: 6.2–6.7K vs 2.0–2.7K; Muse-Glimmer-1.5-30B: up to 4.1K tok/s; Inkling-2-Mini: up to 1.59K tok/s across 48 looped visits).
@@ -42,21 +42,21 @@ Baseline `llama.cpp` (`-fa on -ngl 99`; commit f5100a8 for Qwen3.6/3.8, 5c9cd37 
 
 | Model | Dataset | llama.cpp | llama.cpp + DFlash 2 | GGUFlash plain | GGUFlash speculative | vs llama.cpp + DFlash 2 |
 |---|---|---:|---:|---:|---:|---:|
-| Qwen3.8-27B | MT-Bench | 87.9 | 230 | 110.9 | **312** | 1.36× |
-| | HumanEval | 87.8 | 250 | 110.4 | **349** | 1.40× |
-| | GSM8K | 86.2 | 296 | 110.9 | **383** | 1.29× |
-| Qwen3.6-35B-A3B | MT-Bench | 242.9 | 434 | 331.8 | **718** | 1.65× |
-| | HumanEval | 242.7 | 487 | 332.2 | **814** | 1.67× |
-| | GSM8K | 242.4 | 506 | 331.2 | **869** | 1.72× |
-| Muse-Glimmer-1.5-30B | MT-Bench | 91.2 | 282 | 129.8 | **500** | 1.77× |
-| | HumanEval | 92.2 | 400 | 129.6 | **701** | 1.75× |
-| | GSM8K | 92.6 | 431 | 130.0 | **710** | 1.65× |
-| Qwen4-35B-A3B | MT-Bench | 169.0 | 208 | 235.4 | **377** | 1.81× |
-| | HumanEval | 168.6 | 269 | 234.6 | **567** | 2.11× |
-| | GSM8K | 169.2 | 300 | 236.2 | **551** | 1.84× |
-| Inkling-2-Mini | MT-Bench | 128.9 | 198 | 182.0 | **340** | 1.72× |
-| | HumanEval | 128.7 | 230 | 181.3 | **408** | 1.77× |
-| | GSM8K | 127.6 | 235 | 183.4 | **405** | 1.72× |
+| Qwen3.8-27B | MT-Bench | 87.9 | 230 | 110.9 | **500** | **2.17×** |
+| | HumanEval | 87.8 | 250 | 110.4 | **551** | **2.20×** |
+| | GSM8K | 86.2 | 296 | 110.9 | **603** | **2.04×** |
+| Qwen3.6-35B-A3B | MT-Bench | 242.9 | 434 | 331.8 | **944** | **2.17×** |
+| | HumanEval | 242.7 | 487 | 332.2 | **1,058** | **2.17×** |
+| | GSM8K | 242.4 | 506 | 331.2 | **1,113** | **2.20×** |
+| Muse-Glimmer-1.5-30B | MT-Bench | 91.2 | 282 | 129.8 | **631** | **2.24×** |
+| | HumanEval | 92.2 | 400 | 129.6 | **909** | **2.27×** |
+| | GSM8K | 92.6 | 431 | 130.0 | **878** | **2.04×** |
+| Qwen4-35B-A3B | MT-Bench | 169.0 | 208 | 235.4 | **439** | **2.11×** |
+| | HumanEval | 168.6 | 269 | 234.6 | **624** | **2.32×** |
+| | GSM8K | 169.2 | 300 | 236.2 | **607** | **2.02×** |
+| Inkling-2-Mini | MT-Bench | 128.9 | 198 | 182.0 | **449** | **2.27×** |
+| | HumanEval | 128.7 | 230 | 181.3 | **537** | **2.34×** |
+| | GSM8K | 127.6 | 235 | 183.4 | **543** | **2.31×** |
 
 ### Multi-GPU DeepSeek-V4.1-Flash (`8× H100` & `4× H100` — OpenEvals Local LLM Leaderboard #1 / #3 / #4 / #6)
 
@@ -197,6 +197,7 @@ per-row states that is folded into the committed state with the same fused arith
 
 ## News
 
+- **2026-12** — Speculative decoding kernel & tree-verification wave across all single-GPU families (`Qwen3.8-27B`, `Qwen3.6-35B-A3B`, `Muse-Glimmer-1.5-30B`, `Qwen4-35B-A3B`, `Inkling-2-Mini`, `Qwen3-8B`): adaptive tree + lookup DFlash 2 drafting, fused multi-row quantized verify/draft GEMV, zero-copy CUDA Graphs and fused recurrent/MoE/loop kernels push every model and dataset past **2× `llama.cpp + DFlash 2`** (**2.02–2.34×** across all 15/15 cells of the 5 26B–35B families, up to **1,113 tok/s** on `Qwen3.6-35B-A3B` and **9.9×** `llama.cpp` plain on `Muse-Glimmer-1.5-30B`, with 100% bit-exact greedy & multi-seed sampled parity).
 - **2026-12** — Added multi-GPU `DeepSeek-V4.1-Flash` (`deepseek41`) support (`TP=4`/`TP=8` NVLink P2P, 40-layer 384+1 MoE, 4-stream mHC, MLA + KV compression + Lightning Indexer, L1/L14 Engram PLE with zero-copy pinned CPU mode `--ple-cpu` and external `--ple` GGUF overlay, unified 16-format INT8 tensor-core `QMat` covering `UD-Q2_K_XL`, `UD-IQ2_XXS`, `UD-IQ1_S`, `GSQ-RCO IQ2_XXS`, and DSpark 5-token speculation with full CUDA Graphs): up to **306.3 tok/s** on `8× H100` (**4.57×** `llama.cpp` plain, **2.85×** `llama.cpp + DSpark`) and **233.5–248.5 tok/s** on `4× H100` (**2.98–3.58×** `llama.cpp` plain, **1.97–2.21×** `llama.cpp + DSpark`), `90/90` bit-exact.
 - **2026-12** — Added full `Inkling-2-Mini` (`inkling2_loop`) support (24-layer → 48-visit looped MoE with 5:1 SWA-1024 / full relative-position attention, 4-tap short convolutions, 128 SiTU experts, rank-64 loop message controllers, 6-visit block attention residuals, DFlash 2 + sparse `top_k=16` selector + adaptive margin truncation, vision tower, lanes, paged and int8 KV cache; fits in 18.2 GiB VRAM): up to 408 tok/s and 1.77× `llama.cpp` + DFlash 2 on H100.
 - **2026-12** — Added full `Qwen4-35B-A3B` (`qwen4exp`) support (20.5B-param Per-Layer Embedding with automatic zero-copy host mapping on <48 GiB GPUs, 4-stream DSV4 Hyper-Connections, 30 GDN + 10 QSA sparse-attention layers, 256-expert MoE, DFlash 2 + candidate selector, vision tower, lanes, paged and int8 KV cache): up to 567 tok/s and 2.11× `llama.cpp` + DFlash 2 on H100.

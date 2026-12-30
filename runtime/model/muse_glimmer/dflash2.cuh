@@ -5,7 +5,7 @@ struct DraftMuseCfg {
   using Dd = DraftDimsMuse; using Eng = EMuse; using Mod = MMuse; using Buf = BMuse;
   static constexpr float EPS = 1e-5f, BASE = 500000.f;
   static constexpr int MASK_ID = 201818;
-  static constexpr bool Q8_DRAFT = true, DEFAULT_SEL = true;
+  static constexpr bool Q8_DRAFT = true, Q4_DRAFT = true, DEFAULT_SEL = true;
   static void logit_xform(const Mod&, float& ls, float& lc) { ls = 1.f; lc = 0.f; }
   static void embed_toks(const Mod& m, const DCtl* dctl, float* dx, cudaStream_t st, int B = 16) {
     launch(embed_toks_q4k, B, 256, st, (const uint8_t*)m.emb, dctl, dx, Dd::D_H);

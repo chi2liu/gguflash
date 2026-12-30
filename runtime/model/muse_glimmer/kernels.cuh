@@ -2,8 +2,9 @@
 #include "cuda/kernels/shared/qwen35_lanes.cuh"
 
 // Fused Q4_K token embedding + unweighted RMSNorm (writes x) + L[0].an RMSNorm + Q8_1 quant (grid R, block 832 = 26 warps * 32).
+template <class C = Ctl>
 __global__ void __launch_bounds__(832) muse_embed_q4k_rms_quant(
-    const uint8_t* emb, const Ctl* ctl, float* x, const float* w0, int8_t* xB, float2* xsc, float eps) {
+    const uint8_t* emb, const C* ctl, float* x, const float* w0, int8_t* xB, float2* xsc, float eps) {
   pdl_trigger();
   const int r = blockIdx.x, tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
   float wv[8];
@@ -45,6 +46,77 @@ __global__ void __launch_bounds__(832) muse_embed_q4k_rms_quant(
   for (int i = 0; i < 8; i++) {
     const int grp = warp * 8 + i;
     quant_store(v[i] * rs2 * wv[i], r, grp, 208, xB, xsc, lane);
+  }
+}
+
+// Fused Split-K reduce + post-sublayer RMSNorm + residual add + optional DFlash tap copy + next pre-norm + Q8_1 quant (grid R, block 832).
+template <int SK>
+__global__ void __launch_bounds__(832) muse_sk_post_add_prenorm_quant(
+    float* x, const float* __restrict__ skbuf, int R, const float* __restrict__ post_w, float post_eps,
+    const float* __restrict__ next_w, int8_t* xB, float2* xsc, float next_eps,
+    float* taps, int tap_idx) {
+  pdl_trigger();
+  constexpr int H4 = M_H >> 2;
+  const int r = blockIdx.x, tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  const int sub = lane >> 3, l8 = lane & 7;
+  const float4* pw4 = (const float4*)post_w;
+  const float4* nw4 = (const float4*)next_w;
+  float4 pw[2], nw[2];
+#pragma unroll
+  for (int i = 0; i < 2; i++) {
+    const int idx4 = ((warp * 2 + i) * 4 + sub) * 8 + l8;
+    pw[i] = pw4[idx4];
+    if (nw4) nw[i] = nw4[idx4];
+  }
+  pdl_wait();
+  float4* xr4 = (float4*)(x + (size_t)r * M_H);
+  const float4* sk4 = (const float4*)skbuf;
+  float4 sv[2]; float ss = 0.f;
+#pragma unroll
+  for (int i = 0; i < 2; i++) {
+    const int idx4 = ((warp * 2 + i) * 4 + sub) * 8 + l8;
+    float4 sum = sk4[((size_t)0 * R + r) * H4 + idx4];
+#pragma unroll
+    for (int sk = 1; sk < SK; sk++) {
+      const float4 p = sk4[((size_t)sk * R + r) * H4 + idx4];
+      sum.x += p.x; sum.y += p.y; sum.z += p.z; sum.w += p.w;
+    }
+    sv[i] = sum;
+    ss = fmaf(sum.x, sum.x, ss); ss = fmaf(sum.y, sum.y, ss);
+    ss = fmaf(sum.z, sum.z, ss); ss = fmaf(sum.w, sum.w, ss);
+  }
+  ss = warp_sum(ss);
+  __shared__ float red[32];
+  if (lane == 0) red[warp] = ss;
+  __syncthreads();
+  const float rs_post = rsqrtf(warp_sum(lane < 26 ? red[lane] : 0.f) / (float)M_H + post_eps);
+  float4 xv[2]; float ss2 = 0.f;
+  float4* tr4 = (tap_idx >= 0) ? (float4*)(taps + (size_t)r * M_TAPW + (size_t)tap_idx * M_H) : nullptr;
+#pragma unroll
+  for (int i = 0; i < 2; i++) {
+    const int idx4 = ((warp * 2 + i) * 4 + sub) * 8 + l8;
+    const float4 xo = xr4[idx4];
+    const float4 xn = make_float4(xo.x + sv[i].x * rs_post * pw[i].x,
+                                  xo.y + sv[i].y * rs_post * pw[i].y,
+                                  xo.z + sv[i].z * rs_post * pw[i].z,
+                                  xo.w + sv[i].w * rs_post * pw[i].w);
+    xr4[idx4] = xn;
+    if (tr4) tr4[idx4] = xn;
+    xv[i] = xn;
+    ss2 = fmaf(xn.x, xn.x, ss2); ss2 = fmaf(xn.y, xn.y, ss2);
+    ss2 = fmaf(xn.z, xn.z, ss2); ss2 = fmaf(xn.w, xn.w, ss2);
+  }
+  if (!nw4) return;
+  ss2 = warp_sum(ss2);
+  if (lane == 0) red[warp] = ss2;
+  __syncthreads();
+  const float rs_next = rsqrtf(warp_sum(lane < 26 ? red[lane] : 0.f) / (float)M_H + next_eps);
+#pragma unroll
+  for (int i = 0; i < 2; i++) {
+    const int grp = (warp * 2 + i) * 4 + sub;
+    const float4 y = make_float4(xv[i].x * rs_next * nw[i].x, xv[i].y * rs_next * nw[i].y,
+                                 xv[i].z * rs_next * nw[i].z, xv[i].w * rs_next * nw[i].w);
+    quant_store4(y, r, grp, 208, xB, xsc, l8);
   }
 }
 
@@ -431,6 +503,291 @@ __global__ void __launch_bounds__(128, 3) muse_attn_split(
 }
 
 // Merge splits, apply sigmoid(gate), quantize to Q8_1 for attn_output (K = M_QD = 4096). grid (M_NH, R), block 128.
+// Tree verification QK-RMSNorm + RoPE: writes K/V into per-layer scratch Kb/Vb[M_NKV, 16, M_HD] at pos = tc->pos0 + depth[r].
+__global__ void __launch_bounds__(128) muse_qkrope_tree(
+    const float* qraw, const float* kk, const float* vv, const float* qnw, const float* knw,
+    float* qout, half* Kb, half* Vb, const TreeCtl* tc, float base, float eps, int slide, const RopeAux* ra) {
+  pdl_trigger(); pdl_wait();
+  const int r = blockIdx.x, hh = blockIdx.y, d = threadIdx.x;
+  const int pos = tc->pos0 + (int)tc->depth[r];
+  __shared__ float red[4], xs[M_HD];
+
+  if (hh >= M_NH + M_NKV) {
+    const int h = hh - (M_NH + M_NKV);
+    const float x = vv[(size_t)r * M_KVD + h * M_HD + d];
+    Vb[((size_t)h * 16 + r) * M_HD + d] = __float2half(x);
+    return;
+  }
+
+  const bool isq = hh < M_NH;
+  const float x = isq ? qraw[((size_t)r * M_NH + hh) * M_HD + d]
+                      : kk[(size_t)r * M_KVD + (hh - M_NH) * M_HD + d];
+  const float ss = warp_sum(x * x);
+  if ((d & 31) == 0) red[d >> 5] = ss;
+  __syncthreads();
+  const float rs = rsqrtf((red[0] + red[1] + red[2] + red[3]) / (float)M_HD + eps);
+  xs[d] = x * rs * (isq ? qnw[d] : knw[d]);
+  __syncthreads();
+
+  float o = xs[d];
+  if (slide) {
+    const int pair = d >> 1;
+    const int rpos = ra ? (pos - ra->delta) : pos;
+    const float freq = powf(base, -2.f * (float)pair / (float)M_HD);
+    float sn, cs; sincosf((float)rpos * freq, &sn, &cs);
+    const float x0 = xs[2 * pair], x1 = xs[2 * pair + 1];
+    o = (d & 1) == 0 ? (x0 * cs - x1 * sn) : (x0 * sn + x1 * cs);
+  }
+
+  if (isq) {
+    qout[((size_t)r * M_NH + hh) * M_HD + d] = o;
+    return;
+  }
+  const int h = hh - M_NH;
+  Kb[((size_t)h * 16 + r) * M_HD + d] = __float2half(o);
+}
+
+// Tensor-Core Split-K GQA 16:1 tree attention (FP16 KV, 100% bit-exact to muse_attn_split R=1).
+// Shares committed Kc/Vc tiles (kt < pos0/32) across 4 tree rows; loads per-row ancestor Kb/Vb only on the 1-2 tail tiles.
+__global__ void __launch_bounds__(128, 3) muse_attn_split_tree(
+    const float* q, const half* Kc, const half* Vc, const half* Kb, const half* Vb,
+    float* part, float* ml, const TreeCtl* tc, KvAddr ka, int slide, int R) {
+  pdl_trigger(); pdl_wait();
+  const int s = blockIdx.x, kvh = blockIdx.y, r0 = blockIdx.z * 4;
+  const int tid = threadIdx.x, w = tid >> 5, lane = tid & 31, g = lane >> 2, t4 = lane & 3;
+  const int pos0 = tc->pos0, seq0 = tc->seq0, kt_pos0 = pos0 >> 5;
+
+  __shared__ int kt_beg[4], kt_end[4], k_lo_a[4], k_hi_a[4], s_meta[4];
+  __shared__ bool act[4];
+  if (tid < 4) {
+    const int rr = r0 + tid;
+    bool ok = false;
+    if (rr < R) {
+      const int p = pos0 + (int)tc->depth[rr];
+      int tf, tps, nt, na, klo, khi;
+      muse_split_bounds(p, slide, tf, tps, nt, na, klo, khi);
+      if (s < na) {
+        ok = true;
+        kt_beg[tid] = (tf >> 5) + s * tps;
+        kt_end[tid] = (tf >> 5) + min(nt, (s + 1) * tps);
+        k_lo_a[tid] = klo; k_hi_a[tid] = khi;
+      }
+    }
+    act[tid] = ok;
+  }
+  __syncthreads();
+  if (tid == 0) {
+    int any_a = 0, kmin = 0x7fffffff, kmax = 0, mkhi = 0;
+    for (int rw = 0; rw < 4; rw++) if (act[rw]) {
+      any_a = 1;
+      kmin = min(kmin, kt_beg[rw]); kmax = max(kmax, kt_end[rw]); mkhi = max(mkhi, k_hi_a[rw]);
+    }
+    s_meta[0] = any_a; s_meta[1] = kmin; s_meta[2] = kmax; s_meta[3] = mkhi;
+  }
+  __syncthreads();
+  if (!s_meta[0]) return;
+  const int kt_min = s_meta[1], kt_max = s_meta[2], max_khi = s_meta[3];
+
+  __shared__ __align__(16) half Ks[32][136];
+  __shared__ __align__(16) half Vs[32][136];
+
+  const int rw_me = r0 + w;
+  const bool w_act = act[w];
+  const int w_klo = w_act ? k_lo_a[w] : 0, w_khi = w_act ? k_hi_a[w] : 0;
+  uint32_t qf[8][4];
+  constexpr float sm = 0.08838834764831845f;
+  if (w_act) {
+    const int hA = g, hB = g + 8;
+#pragma unroll
+    for (int st = 0; st < 8; st++) {
+      const int d = st * 16 + t4 * 2;
+      const float* qa = q + ((size_t)rw_me * M_NH + kvh * M_HPK + hA) * M_HD + d;
+      const float* qb = q + ((size_t)rw_me * M_NH + kvh * M_HPK + hB) * M_HD + d;
+      const float2 a0 = *(const float2*)qa, a2 = *(const float2*)(qa + 8);
+      const float2 b0 = *(const float2*)qb, b2 = *(const float2*)(qb + 8);
+      qf[st][0] = pack_h2(a0.x * sm, a0.y * sm); qf[st][1] = pack_h2(b0.x * sm, b0.y * sm);
+      qf[st][2] = pack_h2(a2.x * sm, a2.y * sm); qf[st][3] = pack_h2(b2.x * sm, b2.y * sm);
+    }
+  }
+
+  float o[16][4];
+#pragma unroll
+  for (int i = 0; i < 16; i++) { o[i][0] = o[i][1] = o[i][2] = o[i][3] = 0.f; }
+  float mA_ = -INFINITY, mB_ = -INFINITY, lA = 0.f, lB = 0.f;
+
+  auto step_warp = [&](int kt) {
+    float sc[4][4];
+#pragma unroll
+    for (int nt = 0; nt < 4; nt++) { sc[nt][0] = sc[nt][1] = sc[nt][2] = sc[nt][3] = 0.f; }
+#pragma unroll
+    for (int nt = 0; nt < 4; nt++)
+#pragma unroll
+      for (int st = 0; st < 8; st++) {
+        uint32_t b0, b1; const int lr = lane & 15;
+        ldsm_x2(b0, b1, &Ks[nt * 8 + (lr & 7)][st * 16 + (lr >> 3) * 8]);
+        mma_f16(sc[nt], qf[st][0], qf[st][1], qf[st][2], qf[st][3], b0, b1);
+      }
+    float mxA = -INFINITY, mxB = -INFINITY;
+#pragma unroll
+    for (int nt = 0; nt < 4; nt++) {
+      const int kk = kt * 32 + nt * 8 + t4 * 2;
+      if (kk < w_klo || kk >= w_khi) { sc[nt][0] = -INFINITY; sc[nt][2] = -INFINITY; }
+      if (kk + 1 < w_klo || kk + 1 >= w_khi) { sc[nt][1] = -INFINITY; sc[nt][3] = -INFINITY; }
+      mxA = fmaxf(mxA, fmaxf(sc[nt][0], sc[nt][1])); mxB = fmaxf(mxB, fmaxf(sc[nt][2], sc[nt][3]));
+    }
+    mxA = fmaxf(mxA, __shfl_xor_sync(0xffffffffu, mxA, 1)); mxA = fmaxf(mxA, __shfl_xor_sync(0xffffffffu, mxA, 2));
+    mxB = fmaxf(mxB, __shfl_xor_sync(0xffffffffu, mxB, 1)); mxB = fmaxf(mxB, __shfl_xor_sync(0xffffffffu, mxB, 2));
+    const float nmA = fmaxf(mA_, mxA), nmB = fmaxf(mB_, mxB);
+    const float scA = (mA_ == -INFINITY) ? 0.f : __expf(mA_ - nmA), scB = (mB_ == -INFINITY) ? 0.f : __expf(mB_ - nmB);
+    float sA = 0.f, sB = 0.f;
+#pragma unroll
+    for (int nt = 0; nt < 4; nt++) {
+      sc[nt][0] = (sc[nt][0] == -INFINITY) ? 0.f : __expf(sc[nt][0] - nmA);
+      sc[nt][1] = (sc[nt][1] == -INFINITY) ? 0.f : __expf(sc[nt][1] - nmA);
+      sc[nt][2] = (sc[nt][2] == -INFINITY) ? 0.f : __expf(sc[nt][2] - nmB);
+      sc[nt][3] = (sc[nt][3] == -INFINITY) ? 0.f : __expf(sc[nt][3] - nmB);
+      sA += sc[nt][0] + sc[nt][1]; sB += sc[nt][2] + sc[nt][3];
+    }
+    sA += __shfl_xor_sync(0xffffffffu, sA, 1); sA += __shfl_xor_sync(0xffffffffu, sA, 2);
+    sB += __shfl_xor_sync(0xffffffffu, sB, 1); sB += __shfl_xor_sync(0xffffffffu, sB, 2);
+    lA = lA * scA + sA; lB = lB * scB + sB; mA_ = nmA; mB_ = nmB;
+#pragma unroll
+    for (int i = 0; i < 16; i++) { o[i][0] *= scA; o[i][1] *= scA; o[i][2] *= scB; o[i][3] *= scB; }
+#pragma unroll
+    for (int j = 0; j < 2; j++) {
+      const uint32_t a0 = pack_h2(sc[2 * j][0], sc[2 * j][1]), a1 = pack_h2(sc[2 * j][2], sc[2 * j][3]);
+      const uint32_t a2 = pack_h2(sc[2 * j + 1][0], sc[2 * j + 1][1]), a3 = pack_h2(sc[2 * j + 1][2], sc[2 * j + 1][3]);
+#pragma unroll
+      for (int nd = 0; nd < 16; nd++) {
+        uint32_t b0, b1; const int lr = lane & 15;
+        ldsm_x2_t(b0, b1, &Vs[j * 16 + (lr & 7) + (lr >> 3) * 8][nd * 8]);
+        mma_f16(o[nd], a0, a1, a2, a3, b0, b1);
+      }
+    }
+  };
+
+  __shared__ __align__(16) half Kbs[17][136];
+  __shared__ __align__(16) half Vbs[17][136];
+  const half* Kbp = Kb + (size_t)kvh * 16 * M_HD;
+  const half* Vbp = Vb + (size_t)kvh * 16 * M_HD;
+  const int kt_shared_end = min(kt_max, kt_pos0);
+  for (int kt = kt_min; kt < kt_shared_end; kt++) {
+    const size_t tb = kv_row(ka, seq0, M_NKV, kvh, kt * 32, M_HD);
+    const half* Kp = Kc + tb; const half* Vp = Vc + tb;
+#pragma unroll
+    for (int p = 0; p < 4; p++) {
+      const int idx = tid + p * 128, key = idx >> 4, c = idx & 15, kk = kt * 32 + key;
+      uint4 kv = make_uint4(0, 0, 0, 0), vv = kv;
+      if (kk < max_khi) { kv = *((const uint4*)(Kp + (size_t)key * M_HD) + c); vv = *((const uint4*)(Vp + (size_t)key * M_HD) + c); }
+      *(uint4*)&Ks[key][c * 8] = kv; *(uint4*)&Vs[key][c * 8] = vv;
+    }
+    __syncthreads();
+    if (w_act && kt >= kt_beg[w] && kt < kt_end[w]) step_warp(kt);
+    __syncthreads();
+  }
+  if (kt_max > kt_pos0) {
+    // Load all 16 tree nodes Kb/Vb into Kbs/Vbs once (plus row 16 zero sentinel), then run all 4 warps in parallel!
+#pragma unroll
+    for (int p = 0; p < 2; p++) {
+      const int idx = tid + p * 128, node = idx >> 4, c = idx & 15;
+      *(uint4*)&Kbs[node][c * 8] = *((const uint4*)(Kbp + (size_t)node * M_HD) + c);
+      *(uint4*)&Vbs[node][c * 8] = *((const uint4*)(Vbp + (size_t)node * M_HD) + c);
+    }
+    if (tid < 16) {
+      const uint4 z4 = make_uint4(0, 0, 0, 0);
+      *(uint4*)&Kbs[16][tid * 8] = z4; *(uint4*)&Vbs[16][tid * 8] = z4;
+    }
+    for (int kt = max(kt_min, kt_pos0); kt < kt_max; kt++) {
+      if (kt * 32 < pos0) {
+        const size_t tb = kv_row(ka, seq0, M_NKV, kvh, kt * 32, M_HD);
+        const half* Kp = Kc + tb; const half* Vp = Vc + tb;
+#pragma unroll
+        for (int p = 0; p < 4; p++) {
+          const int idx = tid + p * 128, key = idx >> 4, c = idx & 15, kk = kt * 32 + key;
+          uint4 kv = make_uint4(0, 0, 0, 0), vv = kv;
+          if (kk < pos0) { kv = *((const uint4*)(Kp + (size_t)key * M_HD) + c); vv = *((const uint4*)(Vp + (size_t)key * M_HD) + c); }
+          *(uint4*)&Ks[key][c * 8] = kv; *(uint4*)&Vs[key][c * 8] = vv;
+        }
+      }
+      __syncthreads();
+      if (w_act && kt >= kt_beg[w] && kt < kt_end[w]) {
+        float sc[4][4];
+#pragma unroll
+        for (int nt = 0; nt < 4; nt++) { sc[nt][0] = sc[nt][1] = sc[nt][2] = sc[nt][3] = 0.f; }
+#pragma unroll
+        for (int nt = 0; nt < 4; nt++) {
+          const int lr = lane & 15, key = nt * 8 + (lr & 7), kk = kt * 32 + key;
+          const int anc = (kk >= pos0 && kk < w_khi) ? (int)tc->anc[rw_me][kk - pos0] : 16;
+          const half* krow = (kk < pos0) ? &Ks[key][0] : &Kbs[anc][0];
+#pragma unroll
+          for (int st = 0; st < 8; st++) {
+            uint32_t b0, b1;
+            ldsm_x2(b0, b1, krow + st * 16 + (lr >> 3) * 8);
+            mma_f16(sc[nt], qf[st][0], qf[st][1], qf[st][2], qf[st][3], b0, b1);
+          }
+        }
+        float mxA = -INFINITY, mxB = -INFINITY;
+#pragma unroll
+        for (int nt = 0; nt < 4; nt++) {
+          const int kk = kt * 32 + nt * 8 + t4 * 2;
+          if (kk < w_klo || kk >= w_khi) { sc[nt][0] = -INFINITY; sc[nt][2] = -INFINITY; }
+          if (kk + 1 < w_klo || kk + 1 >= w_khi) { sc[nt][1] = -INFINITY; sc[nt][3] = -INFINITY; }
+          mxA = fmaxf(mxA, fmaxf(sc[nt][0], sc[nt][1])); mxB = fmaxf(mxB, fmaxf(sc[nt][2], sc[nt][3]));
+        }
+        mxA = fmaxf(mxA, __shfl_xor_sync(0xffffffffu, mxA, 1)); mxA = fmaxf(mxA, __shfl_xor_sync(0xffffffffu, mxA, 2));
+        mxB = fmaxf(mxB, __shfl_xor_sync(0xffffffffu, mxB, 1)); mxB = fmaxf(mxB, __shfl_xor_sync(0xffffffffu, mxB, 2));
+        const float nmA = fmaxf(mA_, mxA), nmB = fmaxf(mB_, mxB);
+        const float scA = (mA_ == -INFINITY) ? 0.f : __expf(mA_ - nmA), scB = (mB_ == -INFINITY) ? 0.f : __expf(mB_ - nmB);
+        float sA = 0.f, sB = 0.f;
+#pragma unroll
+        for (int nt = 0; nt < 4; nt++) {
+          sc[nt][0] = (sc[nt][0] == -INFINITY) ? 0.f : __expf(sc[nt][0] - nmA);
+          sc[nt][1] = (sc[nt][1] == -INFINITY) ? 0.f : __expf(sc[nt][1] - nmA);
+          sc[nt][2] = (sc[nt][2] == -INFINITY) ? 0.f : __expf(sc[nt][2] - nmB);
+          sc[nt][3] = (sc[nt][3] == -INFINITY) ? 0.f : __expf(sc[nt][3] - nmB);
+          sA += sc[nt][0] + sc[nt][1]; sB += sc[nt][2] + sc[nt][3];
+        }
+        sA += __shfl_xor_sync(0xffffffffu, sA, 1); sA += __shfl_xor_sync(0xffffffffu, sA, 2);
+        sB += __shfl_xor_sync(0xffffffffu, sB, 1); sB += __shfl_xor_sync(0xffffffffu, sB, 2);
+        lA = lA * scA + sA; lB = lB * scB + sB; mA_ = nmA; mB_ = nmB;
+#pragma unroll
+        for (int i = 0; i < 16; i++) { o[i][0] *= scA; o[i][1] *= scA; o[i][2] *= scB; o[i][3] *= scB; }
+#pragma unroll
+        for (int j = 0; j < 2; j++) {
+          const uint32_t a0 = pack_h2(sc[2 * j][0], sc[2 * j][1]), a1 = pack_h2(sc[2 * j][2], sc[2 * j][3]);
+          const uint32_t a2 = pack_h2(sc[2 * j + 1][0], sc[2 * j + 1][1]), a3 = pack_h2(sc[2 * j + 1][2], sc[2 * j + 1][3]);
+          const int lr = lane & 15, key = j * 16 + (lr & 7) + (lr >> 3) * 8, kk = kt * 32 + key;
+          const int anc = (kk >= pos0 && kk < w_khi) ? (int)tc->anc[rw_me][kk - pos0] : 16;
+          const half* vrow = (kk < pos0) ? &Vs[key][0] : &Vbs[anc][0];
+#pragma unroll
+          for (int nd = 0; nd < 16; nd++) {
+            uint32_t b0, b1;
+            ldsm_x2_t(b0, b1, vrow + nd * 8);
+            mma_f16(o[nd], a0, a1, a2, a3, b0, b1);
+          }
+        }
+      }
+      __syncthreads();
+    }
+  }
+
+  if (w_act) {
+    const int hA = g, hB = g + 8;
+    const size_t idxA = ((size_t)rw_me * M_NH + kvh * M_HPK + hA) * M_SPL + s;
+    const size_t idxB = ((size_t)rw_me * M_NH + kvh * M_HPK + hB) * M_SPL + s;
+#pragma unroll
+    for (int nd = 0; nd < 16; nd++) {
+      const int d = nd * 8 + t4 * 2;
+      *(float2*)(part + idxA * M_HD + d) = make_float2(o[nd][0], o[nd][1]);
+      *(float2*)(part + idxB * M_HD + d) = make_float2(o[nd][2], o[nd][3]);
+    }
+    if (t4 == 0) {
+      ml[idxA * 2] = mA_; ml[idxA * 2 + 1] = lA;
+      ml[idxB * 2] = mB_; ml[idxB * 2 + 1] = lB;
+    }
+  }
+}
+
 template <class C = Ctl>
 __global__ void __launch_bounds__(128) muse_attn_combine(
     const float* part, const float* ml, const float* gate, int8_t* aB, float2* asc, const C* ctl, int slide) {

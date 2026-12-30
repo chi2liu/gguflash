@@ -253,16 +253,46 @@ static Mat repack_native(int type, const uint8_t* src, int N, int K, const char*
         uint16_t sh; memcpy(&sh, b + 2, 2); const uint8_t* sl = b + 4;
         for (int ib = 0; ib < 8; ib++) { int ls = ((sl[ib / 2] >> (4 * (ib % 2))) & 0xf) | (((sh >> (2 * ib)) & 3) << 4); sc[(base * 16 + mi) * 8 + ib] = (int8_t)(ls - 32); }
       }
+      auto pack_iq4 = [](const uint8_t* p) -> uint32_t {
+        uint32_t lo = (p[0] & 0xFu) | ((p[1] & 0xFu) << 4) | ((p[2] & 0xFu) << 8) | ((p[3] & 0xFu) << 12);
+        uint32_t hi = (p[0] >> 4) | ((p[1] >> 4) << 4) | ((p[2] >> 4) << 8) | ((p[3] >> 4) << 12);
+        return lo | (hi << 16);
+      };
       for (int q = 0; q < 4; q++) for (int lane = 0; lane < 32; lane++) {
         int gg = lane >> 2, t4 = lane & 3;
         const uint8_t* bg = src + ((size_t)(tl * 16 + gg) * nsb + sb) * 136 + 8;
         const uint8_t* bg8 = src + ((size_t)(tl * 16 + gg + 8) * nsb + sb) * 136 + 8;
         uint32_t* o = &qs[((base * 4 + q) * 32 + lane) * 4];
-        memcpy(&o[0], bg + 16 * (2 * q) + t4 * 4, 4); memcpy(&o[1], bg8 + 16 * (2 * q) + t4 * 4, 4);
-        memcpy(&o[2], bg + 16 * (2 * q + 1) + t4 * 4, 4); memcpy(&o[3], bg8 + 16 * (2 * q + 1) + t4 * 4, 4);
+        o[0] = pack_iq4(bg + 16 * (2 * q) + t4 * 4); o[1] = pack_iq4(bg8 + 16 * (2 * q) + t4 * 4);
+        o[2] = pack_iq4(bg + 16 * (2 * q + 1) + t4 * 4); o[3] = pack_iq4(bg8 + 16 * (2 * q + 1) + t4 * 4);
       }
     }
     m.p[0] = dev_upload(qs.data(), qs.size() * 4); m.p[1] = dev_upload(sc.data(), sc.size()); m.p[2] = dev_upload(dh.data(), dh.size() * 2);
+  } else if (type == 20) {     // IQ4_NL: 4-bit non-linear codes (same LUT as IQ4_XS) + per-32 fp16 scale
+    m.fmt = F_IQ4NL;
+    std::vector<uint32_t> qs((size_t)nt * nsb * 4 * 32 * 4); std::vector<uint16_t> dh((size_t)nt * nsb * 16 * 8);
+    auto pack_iq4 = [](const uint8_t* p) -> uint32_t {
+      uint32_t lo = (p[0] & 0xFu) | ((p[1] & 0xFu) << 4) | ((p[2] & 0xFu) << 8) | ((p[3] & 0xFu) << 12);
+      uint32_t hi = (p[0] >> 4) | ((p[1] >> 4) << 4) | ((p[2] >> 4) << 8) | ((p[3] >> 4) << 12);
+      return lo | (hi << 16);
+    };
+#pragma omp parallel for
+    for (int tl = 0; tl < nt; tl++) for (int sb = 0; sb < nsb; sb++) {
+      const size_t base = (size_t)tl * nsb + sb;
+      for (int mi = 0; mi < 16; mi++) for (int j = 0; j < 8; j++)
+        memcpy(&dh[(base * 16 + mi) * 8 + j], src + ((size_t)(tl * 16 + mi) * nsb * 8 + sb * 8 + j) * 18, 2);
+      for (int q = 0; q < 4; q++) for (int lane = 0; lane < 32; lane++) {
+        int gg = lane >> 2, t4 = lane & 3;
+        const uint8_t* bg0 = src + ((size_t)(tl * 16 + gg) * nsb * 8 + sb * 8 + 2 * q) * 18 + 2;
+        const uint8_t* bg80 = src + ((size_t)(tl * 16 + gg + 8) * nsb * 8 + sb * 8 + 2 * q) * 18 + 2;
+        const uint8_t* bg1 = src + ((size_t)(tl * 16 + gg) * nsb * 8 + sb * 8 + 2 * q + 1) * 18 + 2;
+        const uint8_t* bg81 = src + ((size_t)(tl * 16 + gg + 8) * nsb * 8 + sb * 8 + 2 * q + 1) * 18 + 2;
+        uint32_t* o = &qs[((base * 4 + q) * 32 + lane) * 4];
+        o[0] = pack_iq4(bg0 + t4 * 4); o[1] = pack_iq4(bg80 + t4 * 4);
+        o[2] = pack_iq4(bg1 + t4 * 4); o[3] = pack_iq4(bg81 + t4 * 4);
+      }
+    }
+    m.p[0] = dev_upload(qs.data(), qs.size() * 4); m.p[1] = dev_upload(dh.data(), dh.size() * 2);
   } else if (type == 40) {     // NVFP4: 4-bit E2M1 codes (table lookup in-kernel) + per-16 UE4M3 scale
     m.fmt = F_NVFP4;
     std::vector<uint32_t> qs((size_t)nt * nsb * 4 * 32 * 4);
@@ -388,7 +418,7 @@ static Mat repack_rows(const Gguf& g, const std::string& name, int row0, int nro
     src = padbuf.data();
   }
   const size_t nblk = (size_t)Nout * (K / el);
-  if (t.type == 20) { auto c = conv_iq4nl_to_q80(src, nblk); return repack_native(8, c.data(), Nout, K, name.c_str()); }
+  if (t.type == 20) return repack_native(20, src, Nout, K, name.c_str());
   if (t.type == 11) { auto c = conv_q3k_to_q6k(src, nblk); return repack_native(14, c.data(), Nout, K, name.c_str()); }
   if (t.type == 21) { auto c = conv_iq3s_to_q6k(src, nblk); return repack_native(14, c.data(), Nout, K, name.c_str()); }
   return repack_native(t.type, src, Nout, K, name.c_str());
@@ -422,6 +452,7 @@ static void dequant_half(const Mat& m, half* out, cudaStream_t st, float scale =
     case F_Q5K: deq_q4k<<<grid, 32, 0, st>>>((const uint4*)m.p[0], (const uint4*)m.p[1], (const uint32_t*)m.p[2], (const uint32_t*)m.p[3], out, m.K, nsb, 1); break;
     case F_Q80: deq_q80<<<grid, 32, 0, st>>>((const uint4*)m.p[0], (const uint4*)m.p[1], out, m.K, nsb); break;
     case F_IQ4XS: deq_iq4xs<<<grid, 32, 0, st>>>((const uint4*)m.p[0], (const uint2*)m.p[1], (const half*)m.p[2], out, m.K, nsb); break;
+    case F_IQ4NL: deq_iq4nl<<<grid, 32, 0, st>>>((const uint4*)m.p[0], (const uint4*)m.p[1], out, m.K, nsb); break;
     case F_NVFP4: deq_nvfp4<<<grid, 32, 0, st>>>((const uint4*)m.p[0], (const uint4*)m.p[1], out, m.K, nsb, scale); break;
     default: deq_q6k<<<grid, 32, 0, st>>>((const uint4*)m.p[0], (const uint2*)m.p[1], (const uint4*)m.p[2], (const half*)m.p[3], out, m.K, nsb); break;
   }

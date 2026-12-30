@@ -19,7 +19,7 @@ int run(int argc, char** argv) {
   if (getenv("GGUFLASH_NOPDL")) g_pdl = 0; if (getenv("GGUFLASH_PDLMASK")) g_pdlmask = (unsigned)strtoul(getenv("GGUFLASH_PDLMASK"), 0, 0);
   if (getenv("GGUFLASH_NW")) g_nw = atoi(getenv("GGUFLASH_NW")); if (getenv("GGUFLASH_NWD")) g_nw_deep = atoi(getenv("GGUFLASH_NWD"));
   const char* mpath = nullptr; const char* ids = nullptr; const char* listp = nullptr; int ngen = 128; std::string mode = "plain"; int maxctx = 4096, max_ctx_cap = 32768; bool ctx_auto = false; size_t cache_mb = 6144, reserve_mb = 4096;
-  int dmax = 7, rep = 1, B = 4; const char* outp = nullptr; const char* checkp = nullptr; const char* dpath = nullptr; const char* dfpath = nullptr; float s_temp = 0.f, s_topp = 1.f; int s_topk = 0; unsigned long long s_seed = 1; int dfng = 4; double wide_thr = 0.5; int K = 0; int ngmin = 3, ngmax = 15, kmax = 7; double c_draft = 0.9, c_verify = 3.4;
+  int dmax = 7, rep = 1, B = 4; const char* outp = nullptr; const char* checkp = nullptr; const char* dpath = nullptr; const char* dfpath = nullptr; float s_temp = 0.f, s_topp = 1.f; int s_topk = 0; unsigned long long s_seed = 1; int dfng = 4; double wide_thr = 0.08; int K = 0; int ngmin = 3, ngmax = 15, kmax = 7; double c_draft = 0.9, c_verify = 3.4;
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
     if (a == "-m") mpath = argv[++i]; else if (a == "--list") listp = argv[++i]; else if (a == "--ids") ids = argv[++i]; else if (a == "-n") ngen = atoi(argv[++i]);
@@ -225,28 +225,29 @@ int run(int argc, char** argv) {
           int toks[MAXR]; toks[0] = anchor; for (int i = 0; i < nd; i++) toks[1 + i] = d[i];
           int Rv = bucket(nd + 1);
           e.ctl_consecutive(0, pos, toks, 1 + nd);
-          CK(cudaGraphLaunch(e.graph(Rv, 0), e.st));
+          CK(cudaGraphLaunch(e.graph(Rv, 0, nspl_for(pos + Rv)), e.st));
           CK(cudaMemcpyAsync(ho_t, e.b.out, Rv * 4, cudaMemcpyDeviceToHost, e.st));
           CK(cudaStreamSynchronize(e.st));
           while (a < nd && d[a] == ho_t[a]) a++;
           n_ng++; acc_ng += a; tok_ng += nd;
         } else {                                        // DFlash block draft
-          cudaEventRecord(tev[0], e.st);
+          const bool prof = getenv("GGUFLASH_PROF") != nullptr;
+          if (prof) cudaEventRecord(tev[0], e.st);
           // verify width: 16 rows when long accepted runs are common (or while exploring), else 8 rows (cheaper pass)
           const bool wide = (s7 >= wide_thr) || (n_df % 12 == 0);
           const int Rv = wide ? 16 : 8, mdr = Rv - 1;
           e.ctl_consecutive(0, pos, &anchor, 1);
           DF->run_block(e, pos, anchor);
-          cudaEventRecord(tev[1], e.st);
-          CK(cudaGraphLaunch(e.graph(Rv, 0), e.st));
-          cudaEventRecord(tev[2], e.st);
+          if (prof) cudaEventRecord(tev[1], e.st);
+          CK(cudaGraphLaunch(e.graph(Rv, 0, nspl_for(pos + Rv)), e.st));
+          if (prof) cudaEventRecord(tev[2], e.st);
           CK(cudaMemcpyAsync(ho_t, e.b.out, Rv * 4, cudaMemcpyDeviceToHost, e.st));
           CK(cudaMemcpyAsync(ho_d, DF->dout, 15 * 4, cudaMemcpyDeviceToHost, e.st));
           CK(cudaStreamSynchronize(e.st));
           while (a < mdr && ho_d[a] == ho_t[a]) a++;
           s7 = 0.85 * s7 + 0.15 * (a >= 7 ? 1.0 : 0.0);
           n_df++; acc_df += a; if (wide) n_wide++;
-          { float x1, x2; cudaEventElapsedTime(&x1, tev[0], tev[1]); cudaEventElapsedTime(&x2, tev[1], tev[2]); t_blk += x1; t_ver += x2; n_t++; }
+          if (prof) { float x1, x2; cudaEventElapsedTime(&x1, tev[0], tev[1]); cudaEventElapsedTime(&x2, tev[1], tev[2]); t_blk += x1; t_ver += x2; n_t++; }
         }
         for (int i = 0; i <= a; i++) { gen.push_back(ho_t[i]); seq.push_back(ho_t[i]); }
         DF->ctx_update(e, pos, a + 1);

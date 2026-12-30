@@ -225,18 +225,77 @@ int run(int argc, char** argv) {
     sv.run(); return 0;
   }
 
+  if (getenv("GGUFLASH_BENCHROWS")) {
+    for (int R : {1, 2, 4, 8, 12, 16}) {
+      e.reset_state();
+      int toks[MAXR]; for (int i = 0; i < R; i++) toks[i] = prompt[i % prompt.size()];
+      e.ctl_consecutive(128, toks, R);
+      cudaGraphExec_t gr = e.graph(R, 0, muse_nspl_for(128 + R));
+      for (int w = 0; w < 5; w++) CK(cudaGraphLaunch(gr, e.st));
+      CK(cudaStreamSynchronize(e.st));
+      auto bt0 = std::chrono::steady_clock::now();
+      for (int w = 0; w < 20; w++) CK(cudaGraphLaunch(gr, e.st));
+      CK(cudaStreamSynchronize(e.st));
+      double ms = std::chrono::duration<double>(std::chrono::steady_clock::now() - bt0).count() * 1000.0 / 20.0;
+      printf("R=%2d pass %.3f ms\n", R, ms);
+    }
+    return 0;
+  }
   if (mode == "dflash") {
     if (!dfpath) { fprintf(stderr, "dflash mode needs --df PREFIX\n"); return 1; }
-    g_taps_muse = true; DFMuse* DF = new DFMuse(); DF->load(dfpath, maxctx); fprintf(stderr, "DFlash2 draft loaded\n");
-    int *ho_t, *ho_d; CK(cudaMallocHost(&ho_t, MAXR * 4)); CK(cudaMallocHost(&ho_d, 16 * 4)); double best3 = 0;
+    g_taps_muse = true; DFMuse* DF = new DFMuse(); DF->load(dfpath, maxctx);
+    const bool use_tree_cfg = DF->sel && !e.m.kvq8 && !getenv("GGUFLASH_NOTREE");
+    const int tree_R = (getenv("GGUFLASH_TREE_R") && atoi(getenv("GGUFLASH_TREE_R")) == 16) ? 16 : 8;
+    if (use_tree_cfg && tree_R == 8 && !getenv("GGUFLASH_TREE_SYNC")) DF->skip_chain = true;
+    const float tree_thr = getenv("GGUFLASH_TREE_THR") ? (float)atof(getenv("GGUFLASH_TREE_THR")) : (tree_R == 8 ? 0.0f : 0.08f);
+    const int adapt_a = getenv("GGUFLASH_ADAPT_A") ? atoi(getenv("GGUFLASH_ADAPT_A")) : 0;
+    const float r16_ratio = getenv("GGUFLASH_R16_RATIO") ? (float)atof(getenv("GGUFLASH_R16_RATIO")) : 1.15f;
+    const float r16_delta = getenv("GGUFLASH_R16_DELTA") ? (float)atof(getenv("GGUFLASH_R16_DELTA")) : 0.4f;
+    const float sel_inv_temp = getenv("GGUFLASH_SEL_TEMP") ? (1.f / (float)atof(getenv("GGUFLASH_SEL_TEMP"))) : (1.f / 1.25f);
+    const int sel_k1 = getenv("GGUFLASH_SEL_K1") ? atoi(getenv("GGUFLASH_SEL_K1")) : 5;
+    const int sel_k2 = getenv("GGUFLASH_SEL_K2") ? atoi(getenv("GGUFLASH_SEL_K2")) : 4;
+    const float sel_minp = getenv("GGUFLASH_SEL_MINP") ? (float)atof(getenv("GGUFLASH_SEL_MINP")) : 0.01f;
+    float ls_cfg = 1.f, lc_cfg = 0.f; DraftMuseCfg::logit_xform(e.m, ls_cfg, lc_cfg);
+    fprintf(stderr, "DFlash2 draft loaded (tree=%s R=%d thr=%.2f adapt_a=%d r16=%.2f d=%.2f ls=%.4f lc=%.1f)\n",
+            use_tree_cfg ? "on" : "off", tree_R, tree_thr, adapt_a, r16_ratio, r16_delta, ls_cfg, lc_cfg);
+
+    int *ho_t, *ho_d, *ho_tf; TreePathRes* ho_pr; int* d_tf;
+    CK(cudaMallocHost(&ho_t, MAXR * 4)); CK(cudaMallocHost(&ho_d, 16 * 4));
+    CK(cudaMallocHost(&ho_tf, 4)); CK(cudaMallocHost(&ho_pr, sizeof(TreePathRes))); CK(cudaMalloc(&d_tf, 4));
+    cudaEvent_t ev_tf; CK(cudaEventCreateWithFlags(&ev_tf, cudaEventDisableTiming));
+    if (use_tree_cfg) {
+      DF->warmup_graphs(e, tree_R == 8 && adapt_a <= 8);
+      auto emit_b8 = [&]() {
+        launch(sel_tree_build8<TreeCtl>, 1, 512, e.st, (const int*)DF->selcand, (const float*)DF->selcandv, (const float*)DF->selhs,
+               (const uint16_t*)DF->selPred, (const uint16_t*)DF->selSucc, e.b.ctl, e.b.tctl, d_tf, tree_thr, ls_cfg, lc_cfg, sel_inv_temp, sel_k1, sel_k2, sel_minp);
+      };
+      for (int sp : {16, 36, 72, M_SPL}) {
+        (void)e.graph(8, 8, sp); (void)e.graph(16, 8, sp);
+        (void)e.graph_tree(8, sp); (void)e.graph_tree(16, sp);
+        if (tree_R == 8 && !getenv("GGUFLASH_TREE_SYNC")) (void)e.graph_tree_build8(sp, emit_b8);
+#if CUDART_VERSION >= 12040
+        auto emit_adapt = [&](cudaGraphConditionalHandle cond) {
+          launch(sel_tree_build_adapt_cond<TreeCtl>, 1, 512, e.st, (const int*)DF->selcand, (const float*)DF->selcandv, (const float*)DF->selhs,
+                 (const uint16_t*)DF->selPred, (const uint16_t*)DF->selSucc, e.b.ctl, e.b.tctl, cond, r16_ratio, ls_cfg, lc_cfg, sel_inv_temp, sel_k1, sel_k2, sel_minp, r16_delta);
+        };
+        if (tree_R == 8 && adapt_a <= 8 && !getenv("GGUFLASH_NO_CONDGRAPH")) {
+          (void)e.graph_tree_adapt(sp, emit_adapt);
+        }
+#endif
+      }
+      CK(cudaStreamSynchronize(e.st));
+    }
+
+    double best3 = 0;
     for (int it = 0; it < rep; it++) {
       if (!pick(prompt, it)) continue;
       e.reset_state(); gen.clear();
       int first = e.prefill(prompt, [&](int p0, int c) { DF->ctx_update(e, p0, c); }); gen.push_back(first);
       CK(cudaStreamSynchronize(e.st));
-      const int dfng = getenv("GGUFLASH_NOLOOKUP") ? 0 : (getenv("GGUFLASH_DFNG") ? atoi(getenv("GGUFLASH_DFNG")) : 24);
+      const int dfng = getenv("GGUFLASH_NOLOOKUP") ? 0 : (getenv("GGUFLASH_DFNG") ? atoi(getenv("GGUFLASH_DFNG")) : 10);
       const int wide_thr = getenv("GGUFLASH_WIDE_THR") ? atoi(getenv("GGUFLASH_WIDE_THR")) : 0;
-      std::vector<int> seq = prompt; seq.push_back(first); int pos = (int)prompt.size(), anchor = first; long cyc = 0, acc = 0, wide = 0;
+      std::vector<int> seq = prompt; seq.push_back(first); int pos = (int)prompt.size(), anchor = first;
+      long cyc = 0, acc = 0, wide = 0, tcyc = 0, r16cyc = 0; int prev_a = 0;
       bool use_wide = true;
       auto td0 = std::chrono::steady_clock::now();
       while ((int)gen.size() < ngen) {
@@ -248,11 +307,85 @@ int run(int argc, char** argv) {
           while (a < nd && d[a] == out[a]) a++;
           for (int i = 0; i <= a; i++) { gen.push_back(out[i]); seq.push_back(out[i]); }
           anchor = out[a]; wide++;
+        } else if (use_tree_cfg) {
+          e.ctl_consecutive(pos, &anchor, 1);
+          const bool try_b16 = (tree_R == 8) && (prev_a >= adapt_a) && (pos + 16 < maxctx);
+          const int B_df = (tree_R == 16) ? 16 : (try_b16 ? 16 : 8);
+          DF->run_block(e, pos, anchor, B_df);
+          int do_tree = 0, run_R = tree_R;
+          bool used_cond_graph = false, used_b8_graph = false;
+          if (try_b16) {
+#if CUDART_VERSION >= 12040
+            if (!getenv("GGUFLASH_NO_CONDGRAPH")) {
+              used_cond_graph = true; do_tree = 1;
+            } else
+#endif
+            {
+              launch(sel_tree_build_adapt<TreeCtl>, 1, 512, e.st, (const int*)DF->selcand, (const float*)DF->selcandv, (const float*)DF->selhs,
+                     (const uint16_t*)DF->selPred, (const uint16_t*)DF->selSucc, e.b.ctl, e.b.tctl, d_tf, r16_ratio, ls_cfg, lc_cfg, sel_inv_temp, sel_k1, sel_k2, sel_minp, r16_delta);
+              CK(cudaMemcpyAsync(ho_tf, d_tf, 4, cudaMemcpyDeviceToHost, e.st));
+              CK(cudaEventRecord(ev_tf, e.st)); CK(cudaEventSynchronize(ev_tf));
+              run_R = (*ho_tf == 16) ? 16 : 8; do_tree = 1;
+            }
+          } else if (tree_R == 8) {
+            if (getenv("GGUFLASH_TREE_SYNC")) {
+              launch(sel_tree_build8<TreeCtl>, 1, 512, e.st, (const int*)DF->selcand, (const float*)DF->selcandv, (const float*)DF->selhs,
+                     (const uint16_t*)DF->selPred, (const uint16_t*)DF->selSucc, e.b.ctl, e.b.tctl, d_tf, tree_thr, ls_cfg, lc_cfg, sel_inv_temp, sel_k1, sel_k2, sel_minp);
+              CK(cudaMemcpyAsync(ho_tf, d_tf, 4, cudaMemcpyDeviceToHost, e.st));
+              CK(cudaEventRecord(ev_tf, e.st)); CK(cudaEventSynchronize(ev_tf));
+              do_tree = *ho_tf;
+            } else {
+              used_b8_graph = true; do_tree = 1;
+            }
+          } else {
+            launch(sel_tree_build<TreeCtl>, 1, 512, e.st, (const int*)DF->selcand, (const float*)DF->selcandv, (const float*)DF->selhs,
+                   (const uint16_t*)DF->selPred, (const uint16_t*)DF->selSucc, e.b.ctl, e.b.tctl, d_tf, tree_thr, ls_cfg, lc_cfg);
+            CK(cudaMemcpyAsync(ho_tf, d_tf, 4, cudaMemcpyDeviceToHost, e.st));
+            CK(cudaEventRecord(ev_tf, e.st)); CK(cudaEventSynchronize(ev_tf));
+            do_tree = *ho_tf;
+          }
+          if (do_tree) {
+            tcyc++;
+#if CUDART_VERSION >= 12040
+            if (used_cond_graph) {
+              auto emit_adapt_run = [&](cudaGraphConditionalHandle cond) {
+                launch(sel_tree_build_adapt_cond<TreeCtl>, 1, 512, e.st, (const int*)DF->selcand, (const float*)DF->selcandv, (const float*)DF->selhs,
+                       (const uint16_t*)DF->selPred, (const uint16_t*)DF->selSucc, e.b.ctl, e.b.tctl, cond, r16_ratio, ls_cfg, lc_cfg, sel_inv_temp, sel_k1, sel_k2, sel_minp, r16_delta);
+              };
+              CK(cudaGraphLaunch(e.graph_tree_adapt(muse_nspl_for(pos + 16), emit_adapt_run), e.st));
+            } else
+#endif
+            if (used_b8_graph) {
+              auto emit_b8_run = [&]() {
+                launch(sel_tree_build8<TreeCtl>, 1, 512, e.st, (const int*)DF->selcand, (const float*)DF->selcandv, (const float*)DF->selhs,
+                       (const uint16_t*)DF->selPred, (const uint16_t*)DF->selSucc, e.b.ctl, e.b.tctl, d_tf, tree_thr, ls_cfg, lc_cfg, sel_inv_temp, sel_k1, sel_k2, sel_minp);
+              };
+              CK(cudaGraphLaunch(e.graph_tree_build8(muse_nspl_for(pos + 8), emit_b8_run), e.st));
+            } else {
+              CK(cudaGraphLaunch(e.graph_tree(run_R, muse_nspl_for(pos + run_R)), e.st));
+            }
+            CK(cudaMemcpyAsync(ho_pr, e.b.pres, sizeof(TreePathRes), cudaMemcpyDeviceToHost, e.st));
+            CK(cudaStreamSynchronize(e.st));
+            run_R = ho_pr->nrows;
+            if (run_R == 16) r16cyc++;
+            const int n_acc = ho_pr->n_acc;
+            for (int i = 0; i < n_acc; i++) { const int tok = ho_pr->toks[i]; gen.push_back(tok); seq.push_back(tok); anchor = tok; }
+            a = n_acc - 1;
+          } else {
+            const int B = B_df;
+            CK(cudaGraphLaunch(e.graph(B, 8, muse_nspl_for(pos + B)), e.st));
+            CK(cudaMemcpyAsync(ho_t, e.b.out, B * 4, cudaMemcpyDeviceToHost, e.st));
+            CK(cudaMemcpyAsync(ho_d, DF->dout, (B - 1) * 4, cudaMemcpyDeviceToHost, e.st));
+            CK(cudaStreamSynchronize(e.st));
+            while (a < B - 1 && ho_d[a] == ho_t[a]) a++;
+            for (int i = 0; i <= a; i++) { gen.push_back(ho_t[i]); seq.push_back(ho_t[i]); }
+            anchor = ho_t[a];
+          }
         } else {
           const int B = (wide_thr > 0 && !use_wide) ? 8 : DF->blk;
           e.ctl_consecutive(pos, &anchor, 1);
           DF->run_block(e, pos, anchor, B);
-          CK(cudaGraphLaunch(e.graph(B, 8), e.st));
+          CK(cudaGraphLaunch(e.graph(B, 8, muse_nspl_for(pos + B)), e.st));
           CK(cudaMemcpyAsync(ho_t, e.b.out, B * 4, cudaMemcpyDeviceToHost, e.st));
           CK(cudaMemcpyAsync(ho_d, DF->dout, (B - 1) * 4, cudaMemcpyDeviceToHost, e.st));
           CK(cudaStreamSynchronize(e.st));
@@ -262,12 +395,12 @@ int run(int argc, char** argv) {
           if (wide_thr > 0) use_wide = (a >= wide_thr);
         }
         e.fold(a + 1); DF->ctx_update(e, pos, a + 1);
-        pos += a + 1; cyc++; acc += a;
+        prev_a = a; pos += a + 1; cyc++; acc += a;
       }
       CK(cudaStreamSynchronize(e.st)); gen.resize(ngen);
       const double td = std::chrono::duration<double>(std::chrono::steady_clock::now() - td0).count(); best3 = std::max(best3, (ngen - 1) / td);
       if (outp && !plist.empty()) { std::string fn = std::string(outp) + "." + std::to_string(it); FILE* f = fopen(fn.c_str(), "w"); for (int t : gen) fprintf(f, "%d\n", t); fclose(f); }
-      fprintf(stderr, "run %d: DFlash2 spec: %d tok in %.3fs = %.1f tok/s  tokens/cycle=%.2f cycles=%ld (lookup cycles %ld)\n", it, ngen - 1, td, (ngen - 1) / td, (double)(acc + cyc) / cyc, cyc, wide);
+      fprintf(stderr, "run %d: DFlash2 spec: %d tok in %.3fs = %.1f tok/s  tokens/cycle=%.2f cycles=%ld (lookup %ld, tree %ld r16 %ld)\n", it, ngen - 1, td, (ngen - 1) / td, (double)(acc + cyc) / cyc, cyc, wide, tcyc, r16cyc);
     }
     printf("BEST_TPS %.1f\n", best3);
     if (outp) { FILE* f = fopen(outp, "w"); for (int t : gen) fprintf(f, "%d\n", t); fclose(f); }

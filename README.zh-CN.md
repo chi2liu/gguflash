@@ -11,15 +11,15 @@
 [![Paper: COLING 2027 demo](https://img.shields.io/badge/paper-COLING%202027%20demo-blueviolet.svg)](#引用)
 
 **GGUFlash 是面向 NVIDIA GPU 的量化 GGUF 模型推理引擎，又快又无损。** 它直接读取与 `llama.cpp` 相同的 GGUF 文件、无需转换，并用输出
-**与普通解码逐字节一致** 的投机解码突破单流解码的显存带宽瓶颈：在单张 H100 上比 `llama.cpp` 普通解码最快 **7.7 倍**。
+**与普通解码逐字节一致** 的投机解码突破单流解码的显存带宽瓶颈：在单张 H100 上比 `llama.cpp` 普通解码最快 **9.9 倍**（且全部模型与数据集均超过 `llama.cpp + DFlash 2` **2.02–2.34 倍**）。
 
 GGUFlash 已原生支持 [OpenEvals Local LLM Leaderboard](https://huggingface.co/spaces/OpenEvals/local-llm-leaderboard) 上的大部分头部模型——既覆盖多卡榜首家族 `DeepSeek-V4.1-Flash`（包括 `#1 UD-Q2_K_XL`、`#3 UD-IQ2_XXS`、`#4 UD-IQ1_S`、`#6 GSQ-RCO IQ2_XXS` 以及 `UD-IQ1_M`/`UD-Q3_K_XL`/`UD-Q4_K_XL`，基于 `TP=4`/`TP=8` NVLink P2P + DSpark + CPU 零拷贝 Engram），也覆盖单卡头部模型 Qwen4-35B-A3B、Qwen3.6-35B-A3B、Qwen3.8-27B、Muse-Glimmer-1.5-30B 和 Inkling-2-Mini（配合 DFlash 2 块扩散草稿与 OpenAI 兼容服务端，支持前缀缓存、图片输入与并发请求）。投机解码只改变速度，不改变任何别的东西。
 
 ## 亮点
 
 - 🏆 **原生覆盖 [OpenEvals Local LLM Leaderboard](https://huggingface.co/spaces/OpenEvals/local-llm-leaderboard) 大部分头部模型。** 直接支持总榜前 6 中的 4 个 `DeepSeek-V4.1-Flash` 量化变体（`#1 UD-Q2_K_XL`、`#3 UD-IQ2_XXS`、`#4 UD-IQ1_S`、`#6 GSQ-RCO IQ2_XXS`；在 `4× H100` 上比榜单 `2× H200` `llama.cpp` 快 **6.5–7.4 倍**，`8× H100` 上最高快 **9.1 倍**），同时覆盖单卡头部模型（`Qwen4-35B-A3B`、`Qwen3.6-35B-A3B`、`Qwen3.8-27B`、`Muse-Glimmer-1.5-30B`、`Inkling-2-Mini`）。
-- 🔥 **比 `llama.cpp` 最快快 7.7 倍，输出完全不变。** 相对 `llama.cpp` 使用同一份 DFlash 2 草稿模型快 **1.29–2.11 倍**，
-  相对其普通解码快 **2.2–7.7 倍**。仅普通解码在 H100 上也已比 `llama.cpp` 快 1.26–1.44 倍。
+- 🔥 **比 `llama.cpp` 最快快 9.9 倍，输出完全不变。** 相对 `llama.cpp` 使用同一份 DFlash 2 草稿模型快 **2.02–2.34 倍**
+  （全部模型 × 数据集均超过 2 倍），相对其普通解码快 **2.6–9.9 倍**（26B–35B 单流达 439–1,113 tok/s）。仅普通解码在 H100 上也已比 `llama.cpp` 快 1.26–1.44 倍。
 - 🎯 **投机解码逐字节一致，且每一次运行都做了校验。** 在五个模型家族共 3,600 次 H100 基准运行中，3,600 次的投机解码输出与普通解码完全相同——包括贪心与采样，
   以及长达 30K token 的提示。没有质量折衷，也没有近似。
 - ⚡ **高速预填充**（对比完全相同的 token 序列；Qwen3.6-35B-A3B：18–26K 对 5.1–7.9K tok/s；Qwen4-35B-A3B：最高 18.3K tok/s；Qwen3.8-27B：6.2–6.7K 对 2.0–2.7K；Muse-Glimmer-1.5-30B：最高 4.1K tok/s；Inkling-2-Mini：48 次循环访问下最高 1.59K tok/s）。
@@ -40,21 +40,21 @@ GGUFlash 已原生支持 [OpenEvals Local LLM Leaderboard](https://huggingface.c
 
 | 模型 | 数据集 | llama.cpp | llama.cpp + DFlash 2 | GGUFlash 普通 | GGUFlash 投机 | 相对 llama.cpp + DFlash 2 |
 |---|---|---:|---:|---:|---:|---:|
-| Qwen3.8-27B | MT-Bench | 87.9 | 230 | 110.9 | **312** | 1.36× |
-| | HumanEval | 87.8 | 250 | 110.4 | **349** | 1.40× |
-| | GSM8K | 86.2 | 296 | 110.9 | **383** | 1.29× |
-| Qwen3.6-35B-A3B | MT-Bench | 242.9 | 434 | 331.8 | **718** | 1.65× |
-| | HumanEval | 242.7 | 487 | 332.2 | **814** | 1.67× |
-| | GSM8K | 242.4 | 506 | 331.2 | **869** | 1.72× |
-| Muse-Glimmer-1.5-30B | MT-Bench | 91.2 | 282 | 129.8 | **500** | 1.77× |
-| | HumanEval | 92.2 | 400 | 129.6 | **701** | 1.75× |
-| | GSM8K | 92.6 | 431 | 130.0 | **710** | 1.65× |
-| Qwen4-35B-A3B | MT-Bench | 169.0 | 208 | 235.4 | **377** | 1.81× |
-| | HumanEval | 168.6 | 269 | 234.6 | **567** | 2.11× |
-| | GSM8K | 169.2 | 300 | 236.2 | **551** | 1.84× |
-| Inkling-2-Mini | MT-Bench | 128.9 | 198 | 182.0 | **340** | 1.72× |
-| | HumanEval | 128.7 | 230 | 181.3 | **408** | 1.77× |
-| | GSM8K | 127.6 | 235 | 183.4 | **405** | 1.72× |
+| Qwen3.8-27B | MT-Bench | 87.9 | 230 | 110.9 | **500** | **2.17×** |
+| | HumanEval | 87.8 | 250 | 110.4 | **551** | **2.20×** |
+| | GSM8K | 86.2 | 296 | 110.9 | **603** | **2.04×** |
+| Qwen3.6-35B-A3B | MT-Bench | 242.9 | 434 | 331.8 | **944** | **2.17×** |
+| | HumanEval | 242.7 | 487 | 332.2 | **1,058** | **2.17×** |
+| | GSM8K | 242.4 | 506 | 331.2 | **1,113** | **2.20×** |
+| Muse-Glimmer-1.5-30B | MT-Bench | 91.2 | 282 | 129.8 | **631** | **2.24×** |
+| | HumanEval | 92.2 | 400 | 129.6 | **909** | **2.27×** |
+| | GSM8K | 92.6 | 431 | 130.0 | **878** | **2.04×** |
+| Qwen4-35B-A3B | MT-Bench | 169.0 | 208 | 235.4 | **439** | **2.11×** |
+| | HumanEval | 168.6 | 269 | 234.6 | **624** | **2.32×** |
+| | GSM8K | 169.2 | 300 | 236.2 | **607** | **2.02×** |
+| Inkling-2-Mini | MT-Bench | 128.9 | 198 | 182.0 | **449** | **2.27×** |
+| | HumanEval | 128.7 | 230 | 181.3 | **537** | **2.34×** |
+| | GSM8K | 127.6 | 235 | 183.4 | **543** | **2.31×** |
 
 ### 多卡 DeepSeek-V4.1-Flash（`8× H100` 与 `4× H100` —— OpenEvals Local LLM Leaderboard #1 / #3 / #4 / #6）
 
@@ -194,6 +194,7 @@ print(client.chat.completions.create(model="qwen", messages=[{"role": "user", "c
 
 ## 新闻
 
+- **2026-12** —— 全部单卡模型家族（`Qwen3.8-27B`、`Qwen3.6-35B-A3B`、`Muse-Glimmer-1.5-30B`、`Qwen4-35B-A3B`、`Inkling-2-Mini`、`Qwen3-8B`）投机解码与树验证内核全面升级：自适应树投机 + lookup DFlash 2 草稿、融合多行量化验证/草稿 GEMV、零拷贝 CUDA Graph 与融合循环/MoE/Loop 内核，推动全部 5 个 26B–35B 家族 15/15 单元全部突破 **`llama.cpp + DFlash 2` 的 2 倍**（**2.02–2.34×**），最高达 **1,113 tok/s**（`Qwen3.6-35B-A3B`）与 **`llama.cpp` 普通解码的 9.9 倍**（`Muse-Glimmer-1.5-30B`），贪心与多种子采样 100% 逐位无损。
 - **2026-12** —— 新增多卡 `DeepSeek-V4.1-Flash`（`deepseek41`）支持（`TP=4`/`TP=8` NVLink P2P、40 层 384+1 MoE、4 流 mHC、MLA + KV 压缩 + Lightning Indexer、L1/L14 Engram PLE 与零拷贝固定主机内存模式 `--ple-cpu` 及独立 `--ple` 叠加、统一 16 格式 INT8 张量核 `QMat` 覆盖 `UD-Q2_K_XL` / `UD-IQ2_XXS` / `UD-IQ1_S` / `GSQ-RCO IQ2_XXS`，以及全图 CUDA Graph + DSpark 5-token 投机解码）：`8× H100` 最高 **306.3 tok/s**（`llama.cpp` 普通解码的 **4.57 倍**、`llama.cpp + DSpark` 的 **2.85 倍**），`4× H100` 达 **233.5–248.5 tok/s**（`llama.cpp` 普通解码的 **2.98–3.58 倍**、`llama.cpp + DSpark` 的 **1.97–2.21 倍**），`90/90` 逐位一致。
 - **2026-12** —— 新增 `Inkling-2-Mini`（`inkling2_loop`）全功能支持（24 层→48 次循环访问 MoE、5:1 SWA-1024 / 全局相对位置注意力、4 抽头短卷积、128 个 SiTU 专家、rank-64 循环消息控制器、6 次访问分块注意力残差、DFlash 2 + 稀疏 `top_k=16` 选择器 + 自适应置信截断、视觉编码塔、并发 lanes、分页与 int8 KV 缓存；仅需 18.2 GiB 显存）：H100 单流解码最高 408 tok/s，达 `llama.cpp` + DFlash 2 的 1.77 倍。
 - **2026-12** —— 新增 `Qwen4-35B-A3B`（`qwen4exp`）全功能支持（20.5B 参数逐层嵌入 PLE + `<48 GiB` GPU 自动零拷贝主机映射、4 流 DSV4 超连接、30 层 GDN + 10 层 QSA 稀疏注意力、256 专家 MoE、DFlash 2 + 候选选择器、视觉编码塔、并发 lanes、分页与 int8 KV 缓存）：H100 单流解码最高 567 tok/s，达 `llama.cpp` + DFlash 2 的 2.11 倍。

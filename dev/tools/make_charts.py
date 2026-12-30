@@ -13,61 +13,61 @@ def emit_decode_chart(path):
         {
             "name": "Qwen3.8-27B",
             "meta": "GDN + Full Attn 64L · UD-Q4_K_M · DFlash 2",
-            "badge": "Up to 4.4× llama.cpp",
-            "ymax": 460,
-            "ticks": [0, 150, 300, 450],
+            "badge": "Up to 7.0× llama.cpp",
+            "ymax": 740,
+            "ticks": [0, 200, 400, 600],
             "rows": [
-                ("MT-Bench",  87.9, 230, 110.9, 312, "1.36×"),
-                ("HumanEval", 87.8, 250, 110.4, 349, "1.40×"),
-                ("GSM8K",     86.2, 296, 110.9, 383, "1.29×"),
+                ("MT-Bench",  87.9, 230, 110.9, 500.2, "2.17×"),
+                ("HumanEval", 87.8, 250, 110.4, 550.5, "2.20×"),
+                ("GSM8K",     86.2, 296, 110.9, 602.5, "2.04×"),
             ],
         },
         {
             "name": "Qwen3.6-35B-A3B",
             "meta": "GDN + 256-Expert MoE 40L · UD-Q4_K_M · DFlash 2",
-            "badge": "Up to 3.6× llama.cpp",
-            "ymax": 1050,
-            "ticks": [0, 300, 600, 900],
+            "badge": "Up to 4.6× llama.cpp",
+            "ymax": 1360,
+            "ticks": [0, 400, 800, 1200],
             "rows": [
-                ("MT-Bench",  242.9, 434, 331.8, 718, "1.65×"),
-                ("HumanEval", 242.7, 487, 332.2, 814, "1.67×"),
-                ("GSM8K",     242.4, 506, 331.2, 869, "1.72×"),
+                ("MT-Bench",  242.9, 434, 331.8, 943.7, "2.17×"),
+                ("HumanEval", 242.7, 487, 332.2, 1057.9, "2.17×"),
+                ("GSM8K",     242.4, 506, 331.2, 1113.0, "2.20×"),
             ],
         },
         {
             "name": "Muse-Glimmer-1.5-30B",
             "meta": "SWA + Full Attn 52L · INT4-Q4_K · DFlash 2",
-            "badge": "Up to 7.7× llama.cpp",
-            "ymax": 860,
-            "ticks": [0, 250, 500, 750],
+            "badge": "Up to 9.9× llama.cpp",
+            "ymax": 1120,
+            "ticks": [0, 300, 600, 900],
             "rows": [
-                ("MT-Bench",  91.2, 282, 129.8, 500, "1.77×"),
-                ("HumanEval", 92.2, 400, 129.6, 701, "1.75×"),
-                ("GSM8K",     92.6, 431, 130.0, 710, "1.65×"),
+                ("MT-Bench",  91.2, 282, 129.8, 630.5, "2.24×"),
+                ("HumanEval", 92.2, 400, 129.6, 909.2, "2.27×"),
+                ("GSM8K",     92.6, 431, 130.0, 878.1, "2.04×"),
             ],
         },
         {
             "name": "Qwen4-35B-A3B",
             "meta": "PLE + DSV4 HC + GDN/QSA + 256-Exp MoE 40L · UD-Q4_K_M · DFlash 2",
-            "badge": "Up to 3.4× llama.cpp",
-            "ymax": 680,
+            "badge": "Up to 3.7× llama.cpp",
+            "ymax": 760,
             "ticks": [0, 200, 400, 600],
             "rows": [
-                ("MT-Bench",  169.0, 208.2, 235.4, 376.6, "1.81×"),
-                ("HumanEval", 168.6, 269.3, 234.6, 567.3, "2.11×"),
-                ("GSM8K",     169.2, 300.2, 236.2, 551.2, "1.84×"),
+                ("MT-Bench",  169.0, 208.2, 235.4, 439.3, "2.11×"),
+                ("HumanEval", 168.6, 269.3, 234.6, 623.6, "2.32×"),
+                ("GSM8K",     169.2, 300.2, 236.2, 607.3, "2.02×"),
             ],
         },
         {
             "name": "Inkling-2-Mini",
             "meta": "24L→48V Loop + RelPos/Conv + 128-Exp MoE · UD-Q4_K_M · DFlash 2",
-            "badge": "Up to 3.2× llama.cpp",
-            "ymax": 490,
-            "ticks": [0, 150, 300, 450],
+            "badge": "Up to 4.3× llama.cpp",
+            "ymax": 660,
+            "ticks": [0, 200, 400, 600],
             "rows": [
-                ("MT-Bench",  128.9, 197.6, 182.0, 340.0, "1.72×"),
-                ("HumanEval", 128.7, 230.2, 181.3, 408.1, "1.77×"),
-                ("GSM8K",     127.6, 235.1, 183.4, 405.3, "1.72×"),
+                ("MT-Bench",  128.9, 197.6, 182.0, 448.8, "2.27×"),
+                ("HumanEval", 128.7, 230.2, 181.3, 537.4, "2.34×"),
+                ("GSM8K",     127.6, 235.1, 183.4, 542.6, "2.31×"),
             ],
         },
     ]
@@ -156,8 +156,8 @@ def emit_decode_chart(path):
     p.append(f'<text x="{sx+22}" y="{sy+30}" font-family="{FONT}" font-size="15" font-weight="700" fill="#f8fafc">Release Summary Across 5 Model Families</text>')
     p.append(f'<text x="{sx+22}" y="{sy+48}" font-family="{FONT}" font-size="11" fill="#94a3b8">Why custom verify/fold kernels outperform generic graph execution</text>')
     cards = [
-        (sx + 22,  sy + 64,  250, 98, "#38bdf8", "2.2–7.7×",      "vs. llama.cpp Plain",       "340–869 tok/s across 26B–35B",   "hybrid, MoE & looped GGUF models"),
-        (sx + 286, sy + 64,  250, 98, "#22d3ee", "1.29–2.11×",    "vs. llama.cpp + DFlash 2",  "Same draft checkpoints;",        "1.72–2.11× on Qwen4 & Inkling"),
+        (sx + 22,  sy + 64,  250, 98, "#38bdf8", "2.6–9.9×",      "vs. llama.cpp Plain",       "439–1,113 tok/s across 26B–35B", "hybrid, MoE & looped GGUF models"),
+        (sx + 286, sy + 64,  250, 98, "#22d3ee", "2.02–2.34×",    "vs. llama.cpp + DFlash 2",  "Same draft checkpoints;",        ">2× on all 15/15 benchmark cells"),
         (sx + 22,  sy + 172, 250, 98, "#a78bfa", "1.26–1.44×",    "Plain Kernel Advantage",    "Planar int8 TC GEMV + fused",    "GDN, QSA, PLE, HC & Loop ops"),
         (sx + 286, sy + 172, 250, 98, "#34d399", "3,600 / 3,600", "Bitwise-Lossless Output",   "Every greedy & sampled run",     "matches plain token-for-token"),
     ]
@@ -179,18 +179,18 @@ def emit_decode_chart(path):
 def emit_speedup_chart(path):
     W, H = 1200, 524
     left_rows = [
-        ("Muse-Glimmer-1.5-30B", "INT4-Q4_K",  [5.48, 7.61, 7.66]),
-        ("Qwen3.8-27B",          "UD-Q4_K_M",  [3.55, 3.97, 4.44]),
-        ("Qwen3.6-35B-A3B",      "UD-Q4_K_M",  [2.96, 3.35, 3.58]),
-        ("Qwen4-35B-A3B",        "UD-Q4_K_M",  [2.23, 3.36, 3.26]),
-        ("Inkling-2-Mini",       "UD-Q4_K_M",  [2.64, 3.17, 3.18]),
+        ("Muse-Glimmer-1.5-30B", "INT4-Q4_K",  [6.91, 9.86, 9.48]),
+        ("Qwen3.8-27B",          "UD-Q4_K_M",  [5.69, 6.27, 6.99]),
+        ("Qwen3.6-35B-A3B",      "UD-Q4_K_M",  [3.89, 4.36, 4.59]),
+        ("Inkling-2-Mini",       "UD-Q4_K_M",  [3.48, 4.18, 4.25]),
+        ("Qwen4-35B-A3B",        "UD-Q4_K_M",  [2.60, 3.70, 3.59]),
     ]
     right_rows = [
-        ("Qwen4-35B-A3B",        "DFlash 2",   [1.81, 2.11, 1.84]),
-        ("Inkling-2-Mini",       "DFlash 2",   [1.72, 1.77, 1.72]),
-        ("Muse-Glimmer-1.5-30B", "DFlash 2",   [1.77, 1.75, 1.65]),
-        ("Qwen3.6-35B-A3B",      "DFlash 2",   [1.65, 1.67, 1.72]),
-        ("Qwen3.8-27B",          "DFlash 2",   [1.36, 1.40, 1.29]),
+        ("Inkling-2-Mini",       "DFlash 2",   [2.27, 2.34, 2.31]),
+        ("Muse-Glimmer-1.5-30B", "DFlash 2",   [2.24, 2.27, 2.04]),
+        ("Qwen4-35B-A3B",        "DFlash 2",   [2.11, 2.32, 2.02]),
+        ("Qwen3.6-35B-A3B",      "DFlash 2",   [2.17, 2.17, 2.20]),
+        ("Qwen3.8-27B",          "DFlash 2",   [2.17, 2.20, 2.04]),
     ]
     ds_colors = [
         ("MT-Bench",  "#38bdf8"),
@@ -218,8 +218,8 @@ def emit_speedup_chart(path):
         cx += 108
 
     panels = [
-        (28,  86, 558, 400, "Speedup vs. llama.cpp Plain (Autoregressive)", "1.0× = llama.cpp (-fa on -ngl 99)", left_rows,  9.2,  [0, 1, 2, 4, 6, 8]),
-        (614, 86, 558, 400, "Speedup vs. llama.cpp + DFlash 2 (Same Draft)", "1.0× = llama.cpp + DFlash 2", right_rows, 2.45, [0, 0.5, 1.0, 1.5, 2.0]),
+        (28,  86, 558, 400, "Speedup vs. llama.cpp Plain (Autoregressive)", "1.0× = llama.cpp (-fa on -ngl 99)", left_rows,  11.4, [0, 1, 2, 4, 6, 8, 10]),
+        (614, 86, 558, 400, "Speedup vs. llama.cpp + DFlash 2 (Same Draft)", "1.0× = llama.cpp + DFlash 2", right_rows, 2.75, [0, 0.5, 1.0, 1.5, 2.0, 2.5]),
     ]
 
     for px, py, pw, ph, title, sub, rows, xmax, ticks in panels:
@@ -352,11 +352,11 @@ def emit_scaling_chart(path):
         p.append(f'<text x="{xx:.1f}" y="{my1+18}" text-anchor="middle" font-family="{FONT}" font-size="10.2" font-weight="{fw}" fill="{fc}">{lbl}</text>')
 
     mem_rows = [
-        ("Inkling-2-Mini",       "340–408 tok/s",   17.5, 18.2),
-        ("Muse-Glimmer-1.5-30B", "500–710 tok/s",   17.7, 23.0),
-        ("Qwen3.6-35B-A3B",      "718–869 tok/s",   22.0, 22.8),
-        ("Qwen3.8-27B",          "312–383 tok/s",   21.9, 25.3),
-        ("Qwen4-35B-A3B*",       "377–567 tok/s",   28.4, 28.9),
+        ("Inkling-2-Mini",       "449–543 tok/s",     17.5, 18.2),
+        ("Muse-Glimmer-1.5-30B", "631–909 tok/s",     17.7, 23.0),
+        ("Qwen3.6-35B-A3B",      "944–1,113 tok/s",   22.0, 22.8),
+        ("Qwen3.8-27B",          "500–603 tok/s",     21.9, 25.3),
+        ("Qwen4-35B-A3B*",       "439–624 tok/s",     28.4, 28.9),
     ]
     row_h = mh / len(mem_rows)
     bh = 13

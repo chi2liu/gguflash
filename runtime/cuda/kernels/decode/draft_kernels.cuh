@@ -218,6 +218,22 @@ __global__ void dattn_combine_bf(const float* part, const float* ml, uint16_t* x
   for (int s = 0; s < nact; s++) { float wgt = __expf(ml[(base + s) * 2] - M); L += ml[(base + s) * 2 + 1] * wgt; O += part[(base + s) * HD + d] * wgt; }
   bfrag_put(xb, r, head * HD + d, 4096 / 16, O / L);
 }
+__global__ void dattn_combine_q8(const float* part, const float* ml, int8_t* xB, float2* xsc, const DCtl* dc) {
+  pdl_trigger(); pdl_wait();
+  const int head = blockIdx.x, r = blockIdx.y, d = threadIdx.x;
+  const int len = dc->nctx + 16, chunk = chunk_for(len), nact = (len + chunk - 1) / chunk;
+  size_t base = ((size_t)r * 32 + head) * NSPL;
+  float M = -INFINITY;
+  for (int s = 0; s < nact; s++) M = fmaxf(M, ml[(base + s) * 2]);
+  float L = 0.f, O = 0.f;
+  for (int s = 0; s < nact; s++) { float wgt = __expf(ml[(base + s) * 2] - M); L += ml[(base + s) * 2 + 1] * wgt; O += part[(base + s) * HD + d] * wgt; }
+  quant_store(O / L, r, head * 4 + (d >> 5), 4096 / 32, xB, xsc, d & 31);
+}
+__global__ void __launch_bounds__(256) tap_q8_v1(const float* taps, int8_t* xB, float2* xsc) {
+  pdl_trigger(); pdl_wait();
+  const int r = blockIdx.x, gi = blockIdx.y * 8 + (threadIdx.x >> 5), lane = threadIdx.x & 31;
+  quant_store(taps[(size_t)r * 20480 + gi * 32 + lane], r, gi, 20480 / 32, xB, xsc, lane);
+}
 __global__ void silu_bfrag(const float* gate, const float* up, uint16_t* xb) {
   pdl_trigger(); pdl_wait();
   const int r = blockIdx.x, k = blockIdx.y * 128 + threadIdx.x;

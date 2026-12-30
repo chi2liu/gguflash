@@ -261,8 +261,13 @@ int run(int argc, char** argv) {
     if (!dfpath) { fprintf(stderr, "dflash mode needs --df PREFIX\n"); return 1; }
     g_taps40 = true; DF40* DF = new DF40(); DF->load(dfpath, maxctx);
     const int DB = DF->blk;
-    fprintf(stderr, "DFlash2 draft loaded (blk=%d, sel=%s)\n", DB, DF->sel ? "on" : "off");
-    int *ho_t, *ho_d; CK(cudaMallocHost(&ho_t, MAXR * 4)); CK(cudaMallocHost(&ho_d, MAXR * 4));
+    const float kv_tau = getenv("GGUFLASH_KV_TAU") ? (float)atof(getenv("GGUFLASH_KV_TAU")) : 0.20f;
+    const int kv_min = getenv("GGUFLASH_KV_MIN") ? atoi(getenv("GGUFLASH_KV_MIN")) : 3;
+    fprintf(stderr, "DFlash2 draft loaded (blk=%d, sel=%s, tau=%.2f)\n", DB, DF->sel ? "on" : "off", kv_tau);
+    int *ho_t, *ho_d, *ho_kv; CK(cudaMallocHost(&ho_t, MAXR * 4)); CK(cudaMallocHost(&ho_d, MAXR * 4)); CK(cudaMallocHost(&ho_kv, 4));
+    cudaEvent_t ev_draft; CK(cudaEventCreateWithFlags(&ev_draft, cudaEventDisableTiming));
+    for (int r = ((kv_tau > 0.f && DF->sel) ? kv_min : DB); r <= DB; r++) (void)e.graph(r, 8);
+    CK(cudaStreamSynchronize(e.st));
     double best3 = 0;
     for (int it = 0; it < rep; it++) {
       if (!pick(prompt, it)) continue;
@@ -285,7 +290,21 @@ int run(int argc, char** argv) {
           anchor = out[a]; wide++;
         } else {
           e.ctl_consecutive(pos, &anchor, 1);
-          if (!getenv("GGUFLASH_DBG_NOBLK")) DF->run_block(e, pos, anchor);
+          int DB_step = DB;
+          const bool use_akv = (kv_tau > 0.f && DF->sel && !oracle.size() && !getenv("GGUFLASH_DBG_NOBLK"));
+          if (!getenv("GGUFLASH_DBG_NOBLK")) {
+            DF->run_block(e, pos, anchor);
+            if (use_akv) {
+              launch(df_adaptive_kv, 1, 512, e.st,
+                     (const int*)DF->selcand, (const float*)DF->selcandv, (const float*)DF->selhs,
+                     (const uint16_t*)DF->selPred, (const uint16_t*)DF->selSucc,
+                     e.b.ctl, (const int*)DF->dout, ho_kv, DB - 1, kv_min, kv_tau, 1.f, 0.f);
+              CK(cudaMemcpyAsync(ho_d, DF->dout, (DB - 1) * 4, cudaMemcpyDeviceToHost, e.st));
+              CK(cudaEventRecord(ev_draft, e.st));
+              CK(cudaEventSynchronize(ev_draft));
+              DB_step = *ho_kv;
+            }
+          }
           if (oracle.size()) {
             int toks[MAXR]; toks[0] = anchor;
             for (int i = 0; i < DB - 1; i++) toks[1 + i] = (gen.size() + i < oracle.size()) ? oracle[gen.size() + i] : 0;
@@ -293,11 +312,12 @@ int run(int argc, char** argv) {
             e.ctl_consecutive(pos, toks, DB);
             for (int i = 0; i < DB - 1; i++) ho_d[i] = toks[1 + i];
           }
-          CK(cudaGraphLaunch(e.graph(bucket(DB), 8), e.st));
-          CK(cudaMemcpyAsync(ho_t, e.b.out, DB * 4, cudaMemcpyDeviceToHost, e.st));
-          if (!oracle.size()) CK(cudaMemcpyAsync(ho_d, DF->dout, (DB - 1) * 4, cudaMemcpyDeviceToHost, e.st));
+          e.wait_fold();
+          CK(cudaGraphLaunch(e.graph(DB_step, 8), e.st));
+          CK(cudaMemcpyAsync(ho_t, e.b.out, DB_step * 4, cudaMemcpyDeviceToHost, e.st));
+          if (!oracle.size() && !use_akv) CK(cudaMemcpyAsync(ho_d, DF->dout, (DB_step - 1) * 4, cudaMemcpyDeviceToHost, e.st));
           CK(cudaStreamSynchronize(e.st));
-          while (a < DB - 1 && ho_d[a] == ho_t[a]) a++;
+          while (a < DB_step - 1 && ho_d[a] == ho_t[a]) a++;
           for (int i = 0; i <= a; i++) { gen.push_back(ho_t[i]); seq.push_back(ho_t[i]); }
           anchor = ho_t[a];
         }
@@ -306,11 +326,11 @@ int run(int argc, char** argv) {
           for (int i = 0; i <= a; i++) fprintf(stderr, " %d", gen[gen.size() - 1 - a + i]);
           fprintf(stderr, "\n");
         }
-        e.fold(a + 1);
         if (!getenv("GGUFLASH_DBG_NOCTX")) DF->ctx_update(e, pos, a + 1);
+        e.fold_async(a + 1);
         pos += a + 1; cyc++; acc += a;
       }
-      CK(cudaStreamSynchronize(e.st)); gen.resize(ngen);
+      e.wait_fold(); CK(cudaStreamSynchronize(e.st)); gen.resize(ngen);
       const double td = std::chrono::duration<double>(std::chrono::steady_clock::now() - td0).count();
       best3 = std::max(best3, (ngen - 1) / td);
       if (outp && !plist.empty()) { std::string fn = std::string(outp) + "." + std::to_string(it); FILE* f = fopen(fn.c_str(), "w"); for (int t : gen) fprintf(f, "%d\n", t); fclose(f); }

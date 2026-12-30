@@ -103,3 +103,25 @@ __global__ void deq_nvfp4(const uint4* qs, const uint4* dp, half* out, int K, in
     }
   }
 }
+
+__global__ void deq_iq4nl(const uint4* qs, const uint4* dp, half* out, int K, int nsb) {
+  const int tile = blockIdx.x, sb = blockIdx.y, lane = threadIdx.x, g = lane >> 2, t4 = lane & 3;
+  const size_t base = (size_t)tile * nsb + sb;
+  uint4 w[4]; for (int q = 0; q < 4; q++) w[q] = qs[(base * 4 + q) * 32 + lane];
+  const uint4 dAv = dp[base * 16 + g], dBv = dp[base * 16 + g + 8];
+  const uint32_t dA4[4] = {dAv.x, dAv.y, dAv.z, dAv.w}, dB4[4] = {dBv.x, dBv.y, dBv.z, dBv.w};
+  for (int j = 0; j < 8; j++) {
+    const uint32_t wg = (j & 1) ? w[j >> 1].z : w[j >> 1].x, wg8 = (j & 1) ? w[j >> 1].w : w[j >> 1].y;
+    const int2 av = tab16_iq4nl(wg), bv = tab16_iq4nl(wg8);
+    for (int rs = 0; rs < 2; rs++) {
+      const uint32_t* d4 = rs ? dB4 : dA4;
+      const float Af = __half2float(__ushort_as_half((unsigned short)(d4[j >> 1] >> ((j & 1) * 16))));
+      const int2 v = rs ? bv : av;
+      for (int kh = 0; kh < 2; kh++) {
+        const uint32_t word = (uint32_t)(kh ? v.y : v.x);
+        st4h(out + (size_t)(tile * 16 + g + 8 * rs) * K + sb * 256 + j * 32 + kh * 16 + t4 * 4,
+             Af * (float)(int8_t)(word), Af * (float)(int8_t)(word >> 8), Af * (float)(int8_t)(word >> 16), Af * (float)(int8_t)(word >> 24));
+      }
+    }
+  }
+}

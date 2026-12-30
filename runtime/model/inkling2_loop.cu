@@ -277,10 +277,16 @@ int run(int argc, char** argv) {
     const int DB = getenv("GGUFLASH_KV") ? std::max(2, std::min(DB_full, atoi(getenv("GGUFLASH_KV")))) : DB_full;
     const float kv_tau = getenv("GGUFLASH_KV_TAU") ? (float)atof(getenv("GGUFLASH_KV_TAU")) : 0.25f;
     const int kv_min = getenv("GGUFLASH_KV_MIN") ? atoi(getenv("GGUFLASH_KV_MIN")) : 3;
-    fprintf(stderr, "DFlash2 draft loaded (blk=%d/%d, sel=%s, tau=%.2f)\n", DB, DB_full, DF->sel ? "on" : "off", kv_tau);
-    int *ho_t, *ho_d, *ho_kv; CK(cudaMallocHost(&ho_t, MAXR * 4)); CK(cudaMallocHost(&ho_d, MAXR * 4)); CK(cudaMallocHost(&ho_kv, 4));
+    const bool use_tree = !e.m.kvq8 && kv_tau > 0.f && DF->sel && !oracle.size() && !getenv("GGUFLASH_NOTREE") && !getenv("GGUFLASH_DBG_NOBLK");
+    fprintf(stderr, "DFlash2 draft loaded (blk=%d/%d, sel=%s, tau=%.2f, tree=%s)\n", DB, DB_full, DF->sel ? "on" : "off", kv_tau, use_tree ? "on" : "off");
+    int *ho_t, *ho_d, *ho_kv; InkTreeCtl* ho_tc; int* d_meta;
+    CK(cudaMallocHost(&ho_t, MAXR * 4)); CK(cudaMallocHost(&ho_d, MAXR * 4)); CK(cudaMallocHost(&ho_kv, 8));
+    CK(cudaMallocHost(&ho_tc, sizeof(InkTreeCtl))); CK(cudaMalloc(&d_meta, 8));
     cudaEvent_t ev_draft; CK(cudaEventCreateWithFlags(&ev_draft, cudaEventDisableTiming));
-    for (int r = ((kv_tau > 0.f && DF->sel) ? kv_min : DB); r <= DB; r++) (void)e.graph(r, 8);
+    for (int r = ((kv_tau > 0.f && DF->sel) ? kv_min : DB); r <= DB; r++) {
+      (void)e.graph(r, 8);
+      if (use_tree && r <= 8) (void)e.graph_tree(r);
+    }
     CK(cudaStreamSynchronize(e.st));
     double best3 = 0;
     for (int it = 0; it < rep; it++) {
@@ -295,7 +301,7 @@ int run(int argc, char** argv) {
       while ((int)gen.size() < ngen) {
         int d[MAXR];
         const int nd = getenv("GGUFLASH_NOLOOKUP") ? 0 : ((DB >= 16) ? ngram_draft(seq, DB - 1, 24, d) : ngram_draft(seq, 7, 6, d));
-        int a = 0;
+        int a = 0; bool did_tree = false; uint64_t path_packed = 0;
         if (nd > 0) {
           int toks[MAXR]; toks[0] = anchor; for (int i = 0; i < nd; i++) toks[1 + i] = d[i];
           int out[MAXR]; e.run_rows(pos, toks, 1 + nd, out, 8);
@@ -304,9 +310,20 @@ int run(int argc, char** argv) {
           anchor = out[a]; wide++;
         } else {
           e.ctl_consecutive(pos, &anchor, 1);
-          int DB_step = DB;
+          int DB_step = DB, is_tree = 0;
           if (!getenv("GGUFLASH_DBG_NOBLK")) {
-            if (kv_tau > 0.f && DF->sel && !oracle.size()) {
+            if (use_tree) {
+              DF->run_block(e, pos, anchor, DB_full);
+              launch(sel_tree_build_ink, 1, 512, e.st,
+                     (const int*)DF->selcand, (const float*)DF->selcandv, (const float*)DF->selhs,
+                     (const uint16_t*)DF->selPred, (const uint16_t*)DF->selSucc,
+                     e.b.ctl, e.b.tctl, DF->dout, d_meta, std::min(DB, 8), kv_min, kv_tau, e.m.softcap);
+              CK(cudaMemcpyAsync(ho_kv, d_meta, 8, cudaMemcpyDeviceToHost, e.st));
+              CK(cudaMemcpyAsync(ho_d, DF->dout, (std::min(DB, 8) - 1) * 4, cudaMemcpyDeviceToHost, e.st));
+              CK(cudaEventRecord(ev_draft, e.st));
+              CK(cudaEventSynchronize(ev_draft));
+              DB_step = ho_kv[0]; is_tree = ho_kv[1];
+            } else if (kv_tau > 0.f && DF->sel && !oracle.size()) {
               DF->run_block(e, pos, anchor, DB_full);
               launch(ink_adaptive_kv, 1, 512, e.st,
                      (const int*)DF->selcand, (const float*)DF->selcandv, (const float*)DF->selhs,
@@ -330,24 +347,50 @@ int run(int argc, char** argv) {
             e.ctl_consecutive(pos, toks, DB);
             for (int i = 0; i < DB - 1; i++) ho_d[i] = toks[1 + i];
           }
-          CK(cudaGraphLaunch(e.graph(DB_step, 8), e.st));
-          CK(cudaMemcpyAsync(ho_t, e.b.out, DB_step * 4, cudaMemcpyDeviceToHost, e.st));
-          if (!oracle.size() && !(kv_tau > 0.f && DF->sel)) CK(cudaMemcpyAsync(ho_d, DF->dout, (DB_step - 1) * 4, cudaMemcpyDeviceToHost, e.st));
-          CK(cudaStreamSynchronize(e.st));
-          while (a < DB_step - 1 && ho_d[a] == ho_t[a]) a++;
-          for (int i = 0; i <= a; i++) { gen.push_back(ho_t[i]); seq.push_back(ho_t[i]); }
-          anchor = ho_t[a];
+          e.wait_fold();
+          if (is_tree) {
+            did_tree = true;
+            CK(cudaGraphLaunch(e.graph_tree(DB_step), e.st));
+            CK(cudaMemcpyAsync(ho_t, e.b.out, DB_step * 4, cudaMemcpyDeviceToHost, e.st));
+            CK(cudaMemcpyAsync(ho_tc, e.b.tctl, sizeof(InkTreeCtl), cudaMemcpyDeviceToHost, e.st));
+            CK(cudaStreamSynchronize(e.st));
+            int cur = 0, n_acc = 0;
+            while (true) {
+              path_packed |= ((uint64_t)(cur & 15) << (4 * n_acc));
+              n_acc++;
+              const int tok = ho_t[cur];
+              gen.push_back(tok); seq.push_back(tok); anchor = tok;
+              if (n_acc >= DB_step) break;
+              int nxt = -1;
+              for (int c = cur + 1; c < DB_step; c++) {
+                if ((int)ho_tc->parent[c] == cur && ho_tc->tok[c] == tok) { nxt = c; break; }
+              }
+              if (nxt < 0) break;
+              cur = nxt;
+            }
+            a = n_acc - 1;
+            e.commit_tree_path(path_packed, pos, n_acc);
+          } else {
+            CK(cudaGraphLaunch(e.graph(DB_step, 8), e.st));
+            CK(cudaMemcpyAsync(ho_t, e.b.out, DB_step * 4, cudaMemcpyDeviceToHost, e.st));
+            if (!oracle.size() && !(kv_tau > 0.f && DF->sel)) CK(cudaMemcpyAsync(ho_d, DF->dout, (DB_step - 1) * 4, cudaMemcpyDeviceToHost, e.st));
+            CK(cudaStreamSynchronize(e.st));
+            while (a < DB_step - 1 && ho_d[a] == ho_t[a]) a++;
+            for (int i = 0; i <= a; i++) { gen.push_back(ho_t[i]); seq.push_back(ho_t[i]); }
+            anchor = ho_t[a];
+          }
         }
         if (getenv("GGUFLASH_DBGCYC")) {
-          fprintf(stderr, "cyc %ld pos=%d %s a=%d toks:", cyc, pos, nd > 0 ? "LOOKUP" : "dflash", a);
+          fprintf(stderr, "cyc %ld pos=%d %s a=%d toks:", cyc, pos, nd > 0 ? "LOOKUP" : (did_tree ? "tree" : "dflash"), a);
           for (int i = 0; i <= a; i++) fprintf(stderr, " %d", gen[gen.size() - 1 - a + i]);
           fprintf(stderr, "\n");
         }
-        e.fold(a + 1);
         if (!getenv("GGUFLASH_DBG_NOCTX")) DF->ctx_update(e, pos, a + 1);
+        if (did_tree) e.fold_path_async(path_packed, a + 1);
+        else          e.fold_async(a + 1);
         pos += a + 1; cyc++; acc += a;
       }
-      CK(cudaStreamSynchronize(e.st)); gen.resize(ngen);
+      e.wait_fold(); CK(cudaStreamSynchronize(e.st)); gen.resize(ngen);
       const double td = std::chrono::duration<double>(std::chrono::steady_clock::now() - td0).count();
       best3 = std::max(best3, (ngen - 1) / td);
       if (outp && !plist.empty()) { std::string fn = std::string(outp) + "." + std::to_string(it); FILE* f = fopen(fn.c_str(), "w"); for (int t : gen) fprintf(f, "%d\n", t); fclose(f); }

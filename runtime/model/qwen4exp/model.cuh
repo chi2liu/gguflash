@@ -644,14 +644,180 @@ static void gemv_moe(int routes, const int8_t* xB, const float2* xsc, int K, std
   else          launch(gemv_mma_x<1, 8>, dim3(blk, routes), 256, st, a);
 }
 
+// Format-specialized streaming ld_cs_u4 grouped MoE GEMV for qwen4exp (gu layout: 16/272/528)
+template <int NW, int MINB, int FMT>
+__global__ void __launch_bounds__(NW * 32, MINB) gemv_moe_g40_spec(MArgsG a) {
+  __shared__ float red[NW][4][32];
+  pdl_wait();
+  const int u = blockIdx.y;
+  if (u >= a.gu[0]) return;
+  const int bid = blockIdx.x;
+  int si = 0; if (a.nseg > 1 && bid >= a.seg[1].block0) si = 1;
+  const MSegX& sx = a.seg[si];
+  const int e = a.gu[16 + u], cnt = a.gu[272 + u];
+  const int* lst = a.gu + 528 + 16 * u;
+  const char* p0 = (const char*)sx.p0 + (size_t)e * sx.es[0];
+  const char* p1 = (const char*)sx.p1 + (size_t)e * sx.es[1];
+  const char* p2 = (const char*)sx.p2 + (size_t)e * sx.es[2];
+  const char* p3 = (const char*)sx.p3 + (size_t)e * sx.es[3];
+  const int tile = bid - sx.block0, warp = threadIdx.x >> 5, lane = threadIdx.x & 31, g = lane >> 2, t4 = lane & 3;
+  const int nsb = a.K >> 8, ngroups = a.K >> 5;
+  const int srcb = (g < cnt) ? (lst[g] >> a.rshift) : -1;
+  const int src0 = (2 * t4 < cnt) ? (lst[2 * t4] >> a.rshift) : -1;
+  const int src1 = (2 * t4 + 1 < cnt) ? (lst[2 * t4 + 1] >> a.rshift) : -1;
+  float acc[4] = {0.f, 0.f, 0.f, 0.f};
+  auto ldb = [&](int group) -> uint2 {
+    if (srcb < 0) return make_uint2(0u, 0u);
+    return *((const uint2*)a.xB + ((size_t)(srcb >> 3) * ngroups + group) * 32 + (srcb & 7) * 4 + t4);
+  };
+  auto ldb1 = [&](int group, int half) -> uint32_t {
+    if (srcb < 0) return 0u;
+    return *((const uint32_t*)a.xB + (((size_t)(srcb >> 3) * ngroups + group) * 32 + (srcb & 7) * 4 + t4) * 2 + half);
+  };
+  auto ldx = [&](int group) -> float4 {
+    float2 x0 = make_float2(0.f, 0.f), x1 = x0;
+    if (src0 >= 0) x0 = a.xsc[((size_t)(src0 >> 3) * ngroups + group) * 8 + (src0 & 7)];
+    if (src1 >= 0) x1 = a.xsc[((size_t)(src1 >> 3) * ngroups + group) * 8 + (src1 & 7)];
+    return make_float4(x0.x, x0.y, x1.x, x1.y);
+  };
+  pdl_trigger();
+  if constexpr (FMT == F_Q4K) {
+    const uint4* qs = (const uint4*)p0; const uint4* meta = (const uint4*)p1; const uint32_t* dd = (const uint32_t*)p2;
+    for (int sb = warp; sb < nsb; sb += NW) {
+      const size_t base = (size_t)tile * nsb + sb;
+      const uint4 mA = ld_cs_u4(meta + base * 16 + g), mB = ld_cs_u4(meta + base * 16 + g + 8);
+      const uint32_t uA = ld_cs_u32(dd + base * 16 + g), uB = ld_cs_u32(dd + base * 16 + g + 8);
+      const float2 dA = __half22float2(*(const half2*)&uA), dB = __half22float2(*(const half2*)&uB);
+#pragma unroll
+      for (int k = 0; k < 4; k++) {
+        const uint4 wk = ld_cs_u4(qs + base * 128 + k * 32 + lane);
+#pragma unroll
+        for (int hl = 0; hl < 2; hl++) {
+          const int j = 2 * k + hl, sh = hl * 4;
+          const uint32_t a0 = (wk.x >> sh) & 0x0F0F0F0Fu, a2 = (wk.y >> sh) & 0x0F0F0F0Fu, a1 = (wk.z >> sh) & 0x0F0F0F0Fu, a3 = (wk.w >> sh) & 0x0F0F0F0Fu;
+          const float Af = dA.x * (float)sel_byte(mA, j), Bf = dA.y * (float)sel_byte(mA, 8 + j);
+          const float Ag = dB.x * (float)sel_byte(mB, j), Bg = dB.y * (float)sel_byte(mB, 8 + j);
+          const int group = sb * 8 + j;
+          const uint2 b = ldb(group); const float4 xv = ldx(group);
+          int c[4]; mma_k32(c, a0, a1, a2, a3, b.x, b.y);
+          acc[0] += xv.x * (Af * (float)c[0] - Bf * xv.y); acc[1] += xv.z * (Af * (float)c[1] - Bf * xv.w);
+          acc[2] += xv.x * (Ag * (float)c[2] - Bg * xv.y); acc[3] += xv.z * (Ag * (float)c[3] - Bg * xv.w);
+        }
+      }
+    }
+  } else if constexpr (FMT == F_Q5K) {
+    const uint4* qs = (const uint4*)p0; const uint4* meta = (const uint4*)p1; const uint32_t* dd = (const uint32_t*)p2; const uint32_t* qhp = (const uint32_t*)p3;
+    for (int sb = warp; sb < nsb; sb += NW) {
+      const size_t base = (size_t)tile * nsb + sb;
+      const uint4 mA = ld_cs_u4(meta + base * 16 + g), mB = ld_cs_u4(meta + base * 16 + g + 8);
+      const uint32_t uA = ld_cs_u32(dd + base * 16 + g), uB = ld_cs_u32(dd + base * 16 + g + 8);
+      const float2 dA = __half22float2(*(const half2*)&uA), dB = __half22float2(*(const half2*)&uB);
+#pragma unroll
+      for (int k = 0; k < 4; k++) {
+        const uint4 wk = ld_cs_u4(qs + base * 128 + k * 32 + lane);
+        const uint32_t qhk = ld_cs_u32(qhp + base * 128 + k * 32 + lane);
+#pragma unroll
+        for (int hl = 0; hl < 2; hl++) {
+          const int j = 2 * k + hl, sh = hl * 4;
+          const uint32_t hb = qhk >> (hl * 16);
+          const uint32_t a0 = ((wk.x >> sh) & 0x0F0F0F0Fu) | (spread4(hb & 15) << 4);
+          const uint32_t a2 = ((wk.y >> sh) & 0x0F0F0F0Fu) | (spread4((hb >> 4) & 15) << 4);
+          const uint32_t a1 = ((wk.z >> sh) & 0x0F0F0F0Fu) | (spread4((hb >> 8) & 15) << 4);
+          const uint32_t a3 = ((wk.w >> sh) & 0x0F0F0F0Fu) | (spread4((hb >> 12) & 15) << 4);
+          const float Af = dA.x * (float)sel_byte(mA, j), Bf = dA.y * (float)sel_byte(mA, 8 + j);
+          const float Ag = dB.x * (float)sel_byte(mB, j), Bg = dB.y * (float)sel_byte(mB, 8 + j);
+          const int group = sb * 8 + j;
+          const uint2 b = ldb(group); const float4 xv = ldx(group);
+          int c[4]; mma_k32(c, a0, a1, a2, a3, b.x, b.y);
+          acc[0] += xv.x * (Af * (float)c[0] - Bf * xv.y); acc[1] += xv.z * (Af * (float)c[1] - Bf * xv.w);
+          acc[2] += xv.x * (Ag * (float)c[2] - Bg * xv.y); acc[3] += xv.z * (Ag * (float)c[3] - Bg * xv.w);
+        }
+      }
+    }
+  } else if constexpr (FMT == F_IQ4XS) {
+    const uint4* qs = (const uint4*)p0; const uint2* scp = (const uint2*)p1; const half* dp = (const half*)p2;
+    for (int sb = warp; sb < nsb; sb += NW) {
+      const size_t base = (size_t)tile * nsb + sb;
+      const uint2 sA = ld_cs_u2(scp + base * 16 + g), sB = ld_cs_u2(scp + base * 16 + g + 8);
+      const float dA = __half2float(__ldg(dp + base * 16 + g)), dB = __half2float(__ldg(dp + base * 16 + g + 8));
+      const uint32_t sA4[2] = {sA.x, sA.y}, sB4[2] = {sB.x, sB.y};
+#pragma unroll
+      for (int q = 0; q < 4; q++) {
+        const uint4 wq = ld_cs_u4(qs + (base * 4 + q) * 32 + lane);
+#pragma unroll
+        for (int p = 0; p < 2; p++) {
+          const int j = 2 * q + p;
+          const uint32_t wg = p ? wq.z : wq.x, wg8 = p ? wq.w : wq.y;
+          const int2 av = tab16_iq4nl(wg), bv = tab16_iq4nl(wg8);
+          const float Af = dA * (float)(int8_t)(sA4[j >> 2] >> ((j & 3) * 8)), Ag = dB * (float)(int8_t)(sB4[j >> 2] >> ((j & 3) * 8));
+          const int group = sb * 8 + j;
+          const uint2 b = ldb(group); const float4 xv = ldx(group);
+          int c[4]; mma_k32_s8(c, (uint32_t)av.x, (uint32_t)bv.x, (uint32_t)av.y, (uint32_t)bv.y, b.x, b.y);
+          acc[0] += xv.x * Af * (float)c[0]; acc[1] += xv.z * Af * (float)c[1];
+          acc[2] += xv.x * Ag * (float)c[2]; acc[3] += xv.z * Ag * (float)c[3];
+        }
+      }
+    }
+  } else if constexpr (FMT == F_Q6K) {
+    const uint4* ql = (const uint4*)p0; const uint2* qh = (const uint2*)p1; const uint4* scp = (const uint4*)p2; const half* dp = (const half*)p3;
+    for (int sb = warp; sb < nsb; sb += NW) {
+      const size_t base = (size_t)tile * nsb + sb;
+      const uint4 sG = ld_cs_u4(scp + base * 16 + g), sG8 = ld_cs_u4(scp + base * 16 + g + 8);
+      const float dG = __half2float(__ldg(dp + base * 16 + g)), dG8 = __half2float(__ldg(dp + base * 16 + g + 8));
+#pragma unroll
+      for (int q4 = 0; q4 < 4; q4++) {
+        const uint4 W = ld_cs_u4(ql + (base * 4 + q4) * 32 + lane);
+        const uint2 H = ld_cs_u2(qh + (base * 4 + q4) * 32 + lane);
+#pragma unroll
+        for (int uu = 0; uu < 4; uu++) {
+          const int st = q4 * 4 + uu;
+          const uint32_t a0 = unpack6(uu, W.x, W.y, H.x), a1 = unpack6(uu, W.z, W.w, H.y);
+          const float Rg = dG * (float)(int8_t)sel_byte(sG, st), Rg8 = dG8 * (float)(int8_t)sel_byte(sG8, st);
+          const int group = sb * 8 + (st >> 1);
+          const uint32_t b = ldb1(group, st & 1); const float4 xv = ldx(group);
+          int c[4]; mma_k16(c, a0, a1, b);
+          acc[0] += xv.x * Rg * (float)c[0]; acc[1] += xv.z * Rg * (float)c[1];
+          acc[2] += xv.x * Rg8 * (float)c[2]; acc[3] += xv.z * Rg8 * (float)c[3];
+        }
+      }
+    }
+  }
+#pragma unroll
+  for (int q = 0; q < 4; q++) red[warp][q][lane] = acc[q];
+  __syncthreads();
+  for (int idx = threadIdx.x; idx < 128; idx += NW * 32) {
+    const int q = idx >> 5, l = idx & 31;
+    float v = 0.f;
+#pragma unroll
+    for (int w2 = 0; w2 < NW; w2++) v += red[w2][q][l];
+    const int ei = q & 3, lg = l >> 2, lt = l & 3;
+    const int row = tile * 16 + lg + (ei >> 1) * 8;
+    const int col = lt * 2 + (ei & 1);
+    if (col < cnt) sx.out[(size_t)lst[col] * sx.ooff + row] = v;
+  }
+}
+
 static void gemv_moe_g(int R, int units, const int8_t* xB, const float2* xsc, int K, int rshift, std::vector<MSegX> segs, const int* gu, cudaStream_t st) {
   MArgsG a; a.xB = xB; a.xsc = xsc; a.K = K; a.rshift = rshift; a.nseg = (int)segs.size(); a.gu = gu;
-  int blk = 0;
-  for (size_t i = 0; i < segs.size(); i++) { segs[i].block0 = blk; blk += segs[i].N / 16; a.seg[i] = segs[i]; }
+  int blk = 0; bool all_same = true;
+  for (size_t i = 0; i < segs.size(); i++) { segs[i].block0 = blk; blk += segs[i].N / 16; a.seg[i] = segs[i]; all_same &= (segs[i].fmt == segs[0].fmt); }
+  const int fmt0 = segs[0].fmt;
   if (K == 512) {
+    if (R <= 8 && all_same) {
+      if (fmt0 == F_Q4K)   { launch(gemv_moe_g40_spec<2, 16, F_Q4K>,   dim3(blk, units), 64, st, a); return; }
+      if (fmt0 == F_Q5K)   { launch(gemv_moe_g40_spec<2, 12, F_Q5K>,   dim3(blk, units), 64, st, a); return; }
+      if (fmt0 == F_IQ4XS) { launch(gemv_moe_g40_spec<2, 16, F_IQ4XS>, dim3(blk, units), 64, st, a); return; }
+      if (fmt0 == F_Q6K)   { launch(gemv_moe_g40_spec<2, 12, F_Q6K>,   dim3(blk, units), 64, st, a); return; }
+    }
     if (R <= 8) launch(gemv_mma_g<1, 2, 8>, dim3(blk, units), 64, st, a);
     else        launch(gemv_mma_g<2, 2, 4>, dim3(blk, units), 64, st, a);
   } else {
+    if (R <= 8 && all_same) {
+      if (fmt0 == F_Q4K)   { launch(gemv_moe_g40_spec<8, 4, F_Q4K>,   dim3(blk, units), 256, st, a); return; }
+      if (fmt0 == F_Q5K)   { launch(gemv_moe_g40_spec<8, 4, F_Q5K>,   dim3(blk, units), 256, st, a); return; }
+      if (fmt0 == F_IQ4XS) { launch(gemv_moe_g40_spec<8, 4, F_IQ4XS>, dim3(blk, units), 256, st, a); return; }
+      if (fmt0 == F_Q6K)   { launch(gemv_moe_g40_spec<8, 4, F_Q6K>,   dim3(blk, units), 256, st, a); return; }
+    }
     if (R <= 8) launch(gemv_mma_g<1, 8, 4>, dim3(blk, units), 256, st, a);
     else        launch(gemv_mma_g<2, 8, 2>, dim3(blk, units), 256, st, a);
   }
@@ -837,9 +1003,15 @@ struct E40 {
   M40 m; B40 b; cudaStream_t st; Ctl* ctl_ring = nullptr; int ci = 0; Ctl* ch = nullptr; int seq = 0; int prefill_start = 0;
   std::map<std::pair<int, int>, cudaGraphExec_t> graphs;
   cudaGraphExec_t fg = nullptr;
+  cudaStream_t st_fold = nullptr; cudaEvent_t ev_fold = nullptr; bool fold_pending = false;
 
   void init(const M40& mm) {
-    m = mm; CK(cudaStreamCreateWithFlags(&st, cudaStreamNonBlocking));
+    m = mm;
+    int plo = 0, phi = 0; CK(cudaDeviceGetStreamPriorityRange(&plo, &phi));
+    CK(cudaStreamCreateWithPriority(&st, cudaStreamNonBlocking, phi));
+    CK(cudaStreamCreateWithPriority(&st_fold, cudaStreamNonBlocking, plo));
+    CK(cudaEventCreateWithFlags(&ev_fold, cudaEventDisableTiming));
+    (void)get_sk_buf();
     if (m.npages) { pool.init(m.npages, m.nseq, m.maxp); m.pt = pool.d_pt; }
     CK(cudaMalloc(&b.ra, sizeof(RopeAux))); CK(cudaMalloc(&ovr_dev, 3 * 4096 * sizeof(int))); set_ra(0, 0);
     auto F = [&](float** p, size_t n) { CK(cudaMalloc(p, n * 4)); CK(cudaMemset(*p, 0, n * 4)); };
@@ -912,7 +1084,16 @@ struct E40 {
     next(); ch->batched = 1; ch->nrows = n; for (int i = 0; i < n; i++) { ch->tok[i] = toks[i]; ch->pos[i] = pos[i]; }
     CK(cudaMemcpyAsync(b.ctl, ch, sizeof(Ctl), cudaMemcpyHostToDevice, st));
   }
+  void wait_fold() { if (fold_pending) { CK(cudaStreamWaitEvent(st, ev_fold, 0)); fold_pending = false; } }
+  void fold_async(int n) {
+    launch(gdn_fold_state_n<Dm>, dim3(G_HV, 16, m.ngdn), 128, st_fold, (const GdnPtrs*)m.gptrs, n, seq);
+    launch(gdn_fold_conv_n<Dm>, dim3(G_CH / 256, m.ngdn), 256, st_fold, (const GdnPtrs*)m.gptrs, n, seq);
+    launch(ple_fold_conv_L, HC_W / 256, 256, st_fold, m.ple_convh, (const float*)b.ple_traw, seq, 0, n);
+    CK(cudaEventRecord(ev_fold, st_fold));
+    fold_pending = true;
+  }
   void run_rows(int pos0, const int* toks, int n, int* out, int mode = 0) {
+    wait_fold();
     const int R = bucket(n); ctl_consecutive(pos0, toks, n);
     CK(cudaGraphLaunch(graph(R, mode), st));
     CK(cudaMemcpyAsync(out, b.out, R * 4, cudaMemcpyDeviceToHost, st)); CK(cudaStreamSynchronize(st));
@@ -955,6 +1136,7 @@ struct E40 {
   }
 
   void reset_state() {
+    if (fold_pending) { CK(cudaStreamSynchronize(st_fold)); fold_pending = false; }
     set_ra(0, 0);
     for (auto& L : m.L) {
       if (L.lin) {

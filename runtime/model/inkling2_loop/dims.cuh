@@ -19,7 +19,7 @@ constexpr int I_QD       = I_NH * I_HD;    // 3072
 constexpr int I_KVD      = I_NKV * I_HD;   // 1024
 constexpr int I_RQD      = I_NH * I_RD;    // 384
 constexpr int I_SWA      = 1024;
-constexpr int I_SPL      = 32;
+constexpr int I_SPL      = 8;
 
 // Short-conv channel layout per visit slot [0..6655]: K(1024) | V(1024) | attn_post(2304) | ffn_post(2304)
 constexpr int I_CK_OFF   = 0;

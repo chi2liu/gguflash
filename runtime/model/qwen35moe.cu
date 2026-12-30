@@ -160,7 +160,7 @@ int run(int argc, char** argv) {
     } else e.prefill(prompt);
     for (int R : {1, 2, 4, 8, 12, 16}) {
       e.ctl_consecutive(base, toks.data(), R);
-      cudaGraphExec_t gx = e.graph(bucket(R), 8);
+      cudaGraphExec_t gx = e.graph(bucket(R), 8, nspl_for((int)prompt.size() + R));
       CK(cudaGraphLaunch(gx, e.st)); CK(cudaStreamSynchronize(e.st));
       cudaEvent_t a, b; cudaEventCreate(&a); cudaEventCreate(&b);
       cudaEventRecord(a, e.st); for (int i = 0; i < 50; i++) CK(cudaGraphLaunch(gx, e.st)); cudaEventRecord(b, e.st); CK(cudaEventSynchronize(b));
@@ -172,8 +172,13 @@ int run(int argc, char** argv) {
   std::vector<int> oracle; if (getenv("GGUFLASH_ORACLE")) oracle = read_ids(getenv("GGUFLASH_ORACLE"));
   if (mode == "dflash") {
     if (!dfpath) { fprintf(stderr, "dflash mode needs --df PREFIX\n"); return 1; }
-    g_taps36 = true; DF36* DF = new DF36(); DF->load(dfpath, maxctx); fprintf(stderr, "DFlash2 draft loaded\n");
-    int *ho_t, *ho_d; CK(cudaMallocHost(&ho_t, MAXR * 4)); CK(cudaMallocHost(&ho_d, 16 * 4)); double best3 = 0;
+    g_taps36 = true; DF36* DF = new DF36(); DF->load(dfpath, maxctx);
+    const float kv_tau = getenv("GGUFLASH_KV_TAU") ? (float)atof(getenv("GGUFLASH_KV_TAU")) : 0.10f;
+    const int kv_min = getenv("GGUFLASH_KV_MIN") ? atoi(getenv("GGUFLASH_KV_MIN")) : 4;
+    fprintf(stderr, "DFlash2 draft loaded (sel=%s, tau=%.2f)\n", DF->sel ? "on" : "off", kv_tau);
+    int *ho_t, *ho_d, *ho_kv; CK(cudaMallocHost(&ho_t, MAXR * 4)); CK(cudaMallocHost(&ho_d, 16 * 4)); CK(cudaMallocHost(&ho_kv, 4));
+    cudaEvent_t ev_draft; CK(cudaEventCreateWithFlags(&ev_draft, cudaEventDisableTiming));
+    double best3 = 0;
     for (int it = 0; it < rep; it++) {
       if (!pick(prompt, it)) continue;
       e.reset_state(); gen.clear();
@@ -192,21 +197,38 @@ int run(int argc, char** argv) {
           for (int i = 0; i <= a; i++) { gen.push_back(out[i]); seq.push_back(out[i]); } anchor = out[a]; wide++;
         } else {
           e.ctl_consecutive(pos, &anchor, 1);
-          if (!getenv("GGUFLASH_DBG_NOBLK")) DF->run_block(e, pos, anchor);
+          int DB_step = 8;
+          const bool use_akv = (kv_tau > 0.f && DF->sel && !oracle.size() && !getenv("GGUFLASH_DBG_NOBLK"));
+          if (!getenv("GGUFLASH_DBG_NOBLK")) {
+            DF->run_block(e, pos, anchor);
+            if (use_akv) {
+              launch(df_adaptive_kv, 1, 512, e.st,
+                     (const int*)DF->selcand, (const float*)DF->selcandv, (const float*)DF->selhs,
+                     (const uint16_t*)DF->selPred, (const uint16_t*)DF->selSucc,
+                     e.b.ctl, (const int*)DF->dout, ho_kv, 7, kv_min, kv_tau, 1.f, 0.f);
+              CK(cudaMemcpyAsync(ho_d, DF->dout, 7 * 4, cudaMemcpyDeviceToHost, e.st));
+              CK(cudaEventRecord(ev_draft, e.st));
+              CK(cudaEventSynchronize(ev_draft));
+              DB_step = *ho_kv;
+            }
+          }
           if (getenv("GGUFLASH_DBGTOK")) { CK(cudaStreamSynchronize(e.st)); Ctl hc{}; CK(cudaMemcpy(&hc, e.b.ctl, sizeof(Ctl), cudaMemcpyDeviceToHost)); int dd[8]; CK(cudaMemcpy(dd, DF->dout, 28, cudaMemcpyDeviceToHost));
             fprintf(stderr, "  [cyc %ld pos=%d] ctl: pos0=%d batched=%d nrows=%d tok:", cyc, pos, hc.pos0, hc.batched, hc.nrows); for (int i = 0; i < 8; i++) fprintf(stderr, " %d", hc.tok[i]); fprintf(stderr, " | dout:"); for (int i = 0; i < 7; i++) fprintf(stderr, " %d", dd[i]); fprintf(stderr, "\n"); }
           if (oracle.size()) { int toks[MAXR]; toks[0] = anchor; for (int i = 0; i < 7; i++) toks[1 + i] = (gen.size() + i < oracle.size()) ? oracle[gen.size() + i] : 0; if (getenv("GGUFLASH_ORACLE_BAD")) toks[1 + atoi(getenv("GGUFLASH_ORACLE_BAD"))] = 1; e.ctl_consecutive(pos, toks, 8); for (int i = 0; i < 7; i++) ho_d[i] = toks[1 + i]; }   // debug: the draft graphs still run, but verification uses reference tokens
-          CK(cudaGraphLaunch(e.graph(8, 8), e.st));
-          CK(cudaMemcpyAsync(ho_t, e.b.out, 8 * 4, cudaMemcpyDeviceToHost, e.st)); if (!oracle.size()) CK(cudaMemcpyAsync(ho_d, DF->dout, 7 * 4, cudaMemcpyDeviceToHost, e.st));
+          e.wait_fold();
+          CK(cudaGraphLaunch(e.graph(DB_step, 8, nspl_for(pos + DB_step)), e.st));
+          CK(cudaMemcpyAsync(ho_t, e.b.out, DB_step * 4, cudaMemcpyDeviceToHost, e.st));
+          if (!oracle.size() && !use_akv) CK(cudaMemcpyAsync(ho_d, DF->dout, (DB_step - 1) * 4, cudaMemcpyDeviceToHost, e.st));
           CK(cudaStreamSynchronize(e.st));
-          while (a < 7 && ho_d[a] == ho_t[a]) a++;
+          while (a < DB_step - 1 && ho_d[a] == ho_t[a]) a++;
           for (int i = 0; i <= a; i++) { gen.push_back(ho_t[i]); seq.push_back(ho_t[i]); } anchor = ho_t[a];
         }
         if (getenv("GGUFLASH_DBGCYC")) { fprintf(stderr, "cyc %ld pos=%d %s a=%d toks:", cyc, pos, nd > 0 ? "LOOKUP" : "dflash", a); for (int i = 0; i <= a; i++) fprintf(stderr, " %d", gen[gen.size() - 1 - a + i]); fprintf(stderr, "\n"); }
-        e.fold(a + 1); if (!getenv("GGUFLASH_DBG_NOCTX")) DF->ctx_update(e, pos, a + 1);
+        if (!getenv("GGUFLASH_DBG_NOCTX")) DF->ctx_update(e, pos, a + 1);
+        e.fold_async(a + 1);
         pos += a + 1; cyc++; acc += a;
       }
-      CK(cudaStreamSynchronize(e.st)); gen.resize(ngen);
+      e.wait_fold(); CK(cudaStreamSynchronize(e.st)); gen.resize(ngen);
       const double td = std::chrono::duration<double>(std::chrono::steady_clock::now() - td0).count(); best3 = std::max(best3, (ngen - 1) / td);
       if (outp && !plist.empty()) { std::string fn = std::string(outp) + "." + std::to_string(it); FILE* f = fopen(fn.c_str(), "w"); for (int t : gen) fprintf(f, "%d\n", t); fclose(f); }
       fprintf(stderr, "run %d: DFlash2 spec: %d tok in %.3fs = %.1f tok/s  tokens/cycle=%.2f cycles=%ld (lookup cycles %ld)\n", it, ngen - 1, td, (ngen - 1) / td, (double)(acc + cyc) / cyc, cyc, wide);

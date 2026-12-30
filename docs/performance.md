@@ -20,22 +20,17 @@ Mean tokens/s over 240 runs (± standard deviation over runs), H100, 256 new tok
 | model | chain | MT-Bench | HumanEval | GSM8K | tokens / cycle |
 |---|---|---|---|---|---|
 | Qwen3-8B plain | | 343.1 ± 7.7 | 337.2 ± 5.3 | 342.1 ± 2.0 | |
-| Qwen3-8B spec | DFlash + lookup | 805.1 ± 391.2 | 1481.0 ± 275.9 | 976.9 ± 135.6 | 4.16 / 7.79 / 5.12 |
+| Qwen3-8B spec | DFlash + lookup (default) | 1125.7 ± 551.5 | 2025.5 ± 401.3 | 1436.5 ± 253.6 | 4.44 / 8.29 / 5.96 |
 | Qwen3.8-27B plain | | 110.9 ± 0.5 | 110.4 ± 0.4 | 110.9 ± 0.2 | |
-| Qwen3.8-27B spec | argmax | 312.5 ± 81.9 | 349.5 ± 53.3 | 382.7 ± 64.9 | 3.69 / 4.14 / 4.53 |
-| Qwen3.8-27B spec | selector | 322.0 ± 81.5 | 361.9 ± 55.5 | 397.7 ± 68.6 | 3.85 / 4.33 / 4.76 |
+| Qwen3.8-27B spec | DFlash 2 tree + lookup (default) | 500.2 ± 144.1 | 550.5 ± 84.4 | 602.5 ± 113.4 | 4.57 / 5.06 / 5.73 |
 | Qwen3.6-35B-A3B plain | | 331.8 ± 1.5 | 332.2 ± 1.4 | 331.2 ± 2.1 | |
-| Qwen3.6-35B-A3B spec | argmax | 717.8 ± 170.7 | 814.3 ± 101.8 | 868.8 ± 93.7 | 4.58 / 5.26 / 5.62 |
-| Qwen3.6-35B-A3B spec | selector | 738.5 ± 174.2 | 842.1 ± 100.9 | 879.5 ± 86.2 | 4.82 / 5.55 / 5.80 |
+| Qwen3.6-35B-A3B spec | DFlash 2 + lookup (default) | 943.7 ± 204.7 | 1057.9 ± 113.7 | 1113.0 ± 107.6 | 4.79 / 5.45 / 5.77 |
 | Muse-Glimmer-1.5-30B plain | | 129.8 ± 0.2 | 129.6 ± 0.1 | 130.0 ± 0.1 | |
-| Muse-Glimmer-1.5-30B spec | argmax (`GGUFLASH_SELECTOR=0`) | 498.8 ± 321.3 | 694.8 ± 260.2 | 702.1 ± 153.5 | 5.72 / 7.95 / 8.23 |
-| Muse-Glimmer-1.5-30B spec | selector (default) | 499.9 ± 322.2 | 701.3 ± 262.5 | 709.7 ± 154.7 | 5.72 / 7.95 / 8.23 |
+| Muse-Glimmer-1.5-30B spec | DFlash 2 tree + lookup (default) | 630.5 ± 358.1 | 909.2 ± 277.6 | 878.1 ± 169.1 | 6.14 / 8.85 / 8.72 |
 | Qwen4-35B-A3B plain | | 235.4 ± 0.7 | 234.6 ± 0.4 | 236.2 ± 0.8 | |
-| Qwen4-35B-A3B spec | argmax (`GGUFLASH_SELECTOR=0`) | 354.8 ± 111.2 | 535.4 ± 107.5 | 522.0 ± 79.0 | 2.58 / 3.96 / 3.81 |
-| Qwen4-35B-A3B spec | selector (default) | 376.6 ± 117.5 | 567.3 ± 112.7 | 551.2 ± 81.7 | 2.75 / 4.21 / 4.05 |
+| Qwen4-35B-A3B spec | DFlash 2 + selector (default) | 439.3 ± 113.2 | 623.6 ± 105.7 | 607.3 ± 78.3 | 2.70 / 4.09 / 4.01 |
 | Inkling-2-Mini plain | | 182.0 ± 1.2 | 181.3 ± 0.6 | 183.4 ± 0.4 | |
-| Inkling-2-Mini spec | argmax (`GGUFLASH_SELECTOR=0`) | 311.8 ± 96.1 | 375.6 ± 83.1 | 391.9 ± 53.0 | 3.68 / 4.44 / 4.60 |
-| Inkling-2-Mini spec | selector + adaptive R (default) | 340.0 ± 81.5 | 408.1 ± 71.9 | 405.3 ± 41.4 | 3.54 / 4.35 / 4.44 |
+| Inkling-2-Mini spec | DFlash 2 + selector + adaptive R (default) | 448.8 ± 102.3 | 537.4 ± 107.6 | 542.6 ± 58.9 | 3.57 / 4.38 / 4.54 |
 
 The selector chain (`GGUFLASH_SELECTOR=1`, opt-in) raises tokens per cycle by 3–5% and speed by 1–4% over the argmax chain.
 
@@ -52,26 +47,26 @@ Baseline: llama.cpp (`-fa on -ngl 99`, one `llama-server` per model, prompt cach
 
 | model | dataset | llama.cpp plain | llama.cpp + DFlash(2) | GGUFlash plain | GGUFlash speculative | spec. / llama.cpp + DFlash(2) |
 |---|---|---|---|---|---|---|
-| 8B | MT-Bench | 238.0 | 429 | 343.1 | 805 | 1.88× |
-| 8B | HumanEval | 238.5 | 802 | 337.2 | 1481 | 1.85× |
-| 8B | GSM8K | 239.4 | 640 | 342.1 | 977 | 1.53× |
-| 27B | MT-Bench | 87.9 | 230 | 110.9 | 312 | 1.36× |
-| 27B | HumanEval | 87.8 | 250 | 110.4 | 349 | 1.40× |
-| 27B | GSM8K | 86.2 | 296 | 110.9 | 383 | 1.29× |
-| 35B-A3B | MT-Bench | 242.9 | 434 | 331.8 | 718 | 1.65× |
-| 35B-A3B | HumanEval | 242.7 | 487 | 332.2 | 814 | 1.67× |
-| 35B-A3B | GSM8K | 242.4 | 506 | 331.2 | 869 | 1.72× |
-| Muse-30B | MT-Bench | 91.2 | 282 | 129.8 | 500 | 1.77× |
-| Muse-30B | HumanEval | 92.2 | 400 | 129.6 | 701 | 1.75× |
-| Muse-30B | GSM8K | 92.6 | 431 | 130.0 | 710 | 1.65× |
-| Qwen4-35B-A3B | MT-Bench | 169.0 | 208 | 235.4 | 377 | 1.81× |
-| Qwen4-35B-A3B | HumanEval | 168.6 | 269 | 234.6 | 567 | 2.11× |
-| Qwen4-35B-A3B | GSM8K | 169.2 | 300 | 236.2 | 551 | 1.84× |
-| Inkling-2-Mini | MT-Bench | 128.9 | 198 | 182.0 | 340 | 1.72× |
-| Inkling-2-Mini | HumanEval | 128.7 | 230 | 181.3 | 408 | 1.77× |
-| Inkling-2-Mini | GSM8K | 127.6 | 235 | 183.4 | 405 | 1.72× |
+| 8B | MT-Bench | 238.0 | 429 | 343.1 | 1,126 | 2.62× |
+| 8B | HumanEval | 238.5 | 802 | 337.2 | 2,026 | 2.53× |
+| 8B | GSM8K | 239.4 | 640 | 342.1 | 1,437 | 2.24× |
+| 27B | MT-Bench | 87.9 | 230 | 110.9 | 500 | 2.17× |
+| 27B | HumanEval | 87.8 | 250 | 110.4 | 551 | 2.20× |
+| 27B | GSM8K | 86.2 | 296 | 110.9 | 603 | 2.04× |
+| 35B-A3B | MT-Bench | 242.9 | 434 | 331.8 | 944 | 2.17× |
+| 35B-A3B | HumanEval | 242.7 | 487 | 332.2 | 1,058 | 2.17× |
+| 35B-A3B | GSM8K | 242.4 | 506 | 331.2 | 1,113 | 2.20× |
+| Muse-30B | MT-Bench | 91.2 | 282 | 129.8 | 631 | 2.24× |
+| Muse-30B | HumanEval | 92.2 | 400 | 129.6 | 909 | 2.27× |
+| Muse-30B | GSM8K | 92.6 | 431 | 130.0 | 878 | 2.04× |
+| Qwen4-35B-A3B | MT-Bench | 169.0 | 208 | 235.4 | 439 | 2.11× |
+| Qwen4-35B-A3B | HumanEval | 168.6 | 269 | 234.6 | 624 | 2.32× |
+| Qwen4-35B-A3B | GSM8K | 169.2 | 300 | 236.2 | 607 | 2.02× |
+| Inkling-2-Mini | MT-Bench | 128.9 | 198 | 182.0 | 449 | 2.27× |
+| Inkling-2-Mini | HumanEval | 128.7 | 230 | 181.3 | 537 | 2.34× |
+| Inkling-2-Mini | GSM8K | 127.6 | 235 | 183.4 | 543 | 2.31× |
 
-Plain decoding is 1.26–1.44× llama.cpp's server speed; speculative decoding is 1.29–2.11× llama.cpp with the same drafts and 2.2–7.7× its plain decoding. Agreement with llama.cpp's greedy output (teacher-forced) is 94–96 / 96 tokens per prompt (8B),
+Plain decoding is 1.26–1.44× llama.cpp's server speed; speculative decoding is 2.02–2.62× llama.cpp with the same drafts (2.02–2.34× across the five 26B–35B families) and 2.6–9.9× its plain decoding. Agreement with llama.cpp's greedy output (teacher-forced) is 94–96 / 96 tokens per prompt (8B),
 1,233 / 1,236 (27B) and 190–192 / 192 (35B-A3B); the disagreements inspected were near-ties of the two best logits.
 
 ## Prefill (H100, one prompt, best of 3, released binary)
