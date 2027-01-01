@@ -33,3 +33,4 @@
 #include <cassert>
 #include <tuple>
 #include <cuda_pipeline.h>
+#include "engine/gemv_abi.h"

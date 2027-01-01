@@ -15,6 +15,8 @@ FAT12     := -gencode arch=compute_80$(comma)code=sm_80 -gencode arch=compute_86
              -gencode arch=compute_90a$(comma)code=sm_90a -gencode arch=compute_90$(comma)code=compute_90
 FAT13     := $(FAT12) -gencode arch=compute_120$(comma)code=sm_120
 GENCODE   ?= $(if $(filter cu12,$(ARCH)),$(FAT12),$(if $(filter cu13,$(ARCH)),$(FAT13),$(if $(filter sm_90,$(ARCH)),-gencode arch=compute_90a$(comma)code=sm_90a,-arch=$(ARCH))))
+# Fat release builds pack 5-6 GPU architectures; compress every cubin inside the fatbin so both builds + llama-server stay well under PyPI's 100 MB wheel limit.
+COMPRESS  := $(if $(filter cu13,$(ARCH)),--compress-mode=size,$(if $(filter cu12,$(ARCH)),-Xfatbin -compress-all,))
 RPATH     := $(if $(filter cu12,$(ARCH)),'$$ORIGIN/../../../nvidia/cublas/lib',$(if $(filter cu13,$(ARCH)),'$$ORIGIN/../../../nvidia/cu13/lib:$$ORIGIN/../../../nvidia/cublas/lib'))
 # A binary records the paths it was compiled from (__FILE__ strings, and the link line nvcc writes into the fatbin).
 # Map them onto a neutral prefix so a published binary never carries the builder's home directory or host paths.
@@ -23,9 +25,9 @@ MAPFROM   ?= $(HOME)
 MAPTO     ?= /build
 CMAP      := -ffile-prefix-map=$(MAPFROM)=$(MAPTO) -fmacro-prefix-map=$(MAPFROM)=$(MAPTO)
 NVCMAP    := -Xcompiler -ffile-prefix-map=$(MAPFROM)=$(MAPTO),-fmacro-prefix-map=$(MAPFROM)=$(MAPTO)
-NVFLAGS   ?= -O3 -std=c++17 $(GENCODE) -Xcompiler -fopenmp $(NVCMAP) -I runtime
+NVFLAGS   ?= -O3 -std=c++17 $(GENCODE) $(COMPRESS) -Xcompiler -fopenmp $(NVCMAP) -I runtime
 MODELS    := qwen3 qwen35 qwen35moe muse_glimmer qwen4exp inkling2_loop deepseek41
-OBJS      := $(BUILD)/main.o $(foreach m,$(MODELS),$(BUILD)/$(m).o)
+OBJS      := $(BUILD)/main.o $(BUILD)/gemv_dispatch.o $(foreach m,$(MODELS),$(BUILD)/$(m).o)
 HEADERS   := $(shell find runtime -type f ! -name '*.cu' ! -name main.cpp)     # every header: any change rebuilds all model translation units
 
 all: $(BUILD)/gguflash
@@ -35,6 +37,9 @@ $(BUILD)/gguflash: $(OBJS)
 	$(NVCC) $(NVFLAGS) -o $@ $(OBJS) -lcublas $(if $(RPATH),-Xlinker -rpath -Xlinker $(RPATH))
 
 $(BUILD)/main.o: runtime/main.cpp | $(BUILD)
+	$(NVCC) $(NVFLAGS) -c -o $@ $<
+
+$(BUILD)/gemv_dispatch.o: runtime/engine/gemv_dispatch.cu $(HEADERS) | $(BUILD)
 	$(NVCC) $(NVFLAGS) -c -o $@ $<
 
 $(BUILD)/%.o: runtime/model/%.cu $(HEADERS) | $(BUILD)
