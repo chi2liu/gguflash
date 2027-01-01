@@ -276,7 +276,7 @@ struct EMuse {
     CK(cudaStreamEndCapture(st, &gr)); CK(cudaGraphInstantiate(&ex, gr, 0)); CK(cudaGraphDestroy(gr));
     tree_graphs[key] = ex; return ex;
   }
-#if CUDART_VERSION >= 12040
+#if CUDART_VERSION >= 12080
   template <class BuildFn>
   cudaGraphExec_t graph_tree_adapt(int spl, BuildFn&& emit_builder) {
     auto it = adapt_tree_graphs.find(spl);
@@ -297,7 +297,11 @@ struct EMuse {
     np.conditional.type = cudaGraphCondTypeIf;
     np.conditional.size = 2;
     cudaGraphNode_t cnode = nullptr;
+#if CUDART_VERSION >= 13000
     CK(cudaGraphAddNode(&cnode, gr, nodes.data(), nullptr, nn, &np));
+#else
+    CK(cudaGraphAddNode(&cnode, gr, nodes.data(), nn, &np));
+#endif
     CK(cudaStreamBeginCaptureToGraph(st, np.conditional.phGraph_out[0], nullptr, nullptr, 0, cudaStreamCaptureModeGlobal));
     enqueue_muse_tree_spl<16>(m, b, spl, st);
     CK(cudaStreamEndCapture(st, &dummy));

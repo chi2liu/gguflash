@@ -1334,8 +1334,8 @@ __global__ void __launch_bounds__(512) sel_tree_build_adapt(
   }
 }
 
-#if CUDART_VERSION >= 12040
-// Zero-host-sync CUDA 12.4+ device-conditional adaptive R=8/R=16 tree builder
+#if CUDART_VERSION >= 12080
+// Zero-host-sync CUDA 12.8+ device-conditional adaptive R=8/R=16 tree builder
 template <class TC>
 __global__ void __launch_bounds__(512) sel_tree_build_adapt_cond(
     const int* __restrict__ cand, const float* __restrict__ candv, const float* __restrict__ hs,

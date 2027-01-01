@@ -199,7 +199,7 @@ int run(int argc, char** argv) {
       for (int sp : {8, 16, 32, 64}) {
         (void)e.graph(8, 8, sp); (void)e.graph_tree(8, sp); (void)e.graph_tree(16, sp);
         if (tree_R == 8 && !getenv("GGUFLASH_TREE_SYNC")) (void)e.graph_tree_build8(sp, emit_b8);
-#if CUDART_VERSION >= 12040
+#if CUDART_VERSION >= 12080
         auto emit_adapt = [&](cudaGraphConditionalHandle cond) {
           launch(sel_tree_build_adapt_cond<TreeCtl>, 1, 512, e.st, (const int*)DF->selcand, (const float*)DF->selcandv, (const float*)DF->selhs,
                  (const uint16_t*)DF->selPred, (const uint16_t*)DF->selSucc, e.b.ctl, e.b.tctl, cond, r16_ratio, ls_cfg, lc_cfg, sel_inv_temp, sel_k1, sel_k2, sel_minp, r16_delta);
@@ -243,7 +243,7 @@ int run(int argc, char** argv) {
           if (use_tree_cfg) {
             float ls = ls_cfg, lc = lc_cfg;
             if (try_b16) {
-#if CUDART_VERSION >= 12040
+#if CUDART_VERSION >= 12080
               if (!getenv("GGUFLASH_NO_CONDGRAPH")) {
                 used_cond_graph = true;
                 do_tree = 1;
@@ -279,7 +279,7 @@ int run(int argc, char** argv) {
           e.wait_fold();
           if (do_tree) {
             did_tree = true; tcyc++;
-#if CUDART_VERSION >= 12040
+#if CUDART_VERSION >= 12080
             if (used_cond_graph) {
               auto emit_adapt_run = [&](cudaGraphConditionalHandle cond) {
                 launch(sel_tree_build_adapt_cond<TreeCtl>, 1, 512, e.st, (const int*)DF->selcand, (const float*)DF->selcandv, (const float*)DF->selhs,
